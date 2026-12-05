@@ -1,0 +1,286 @@
+// DOM 界面层
+import { SKINS, SKIN_GROUPS, FINISHES, ACCESSORIES, MODEL_OPTIONS, ITEMS, PLAYER, SKILLS, RACE, DRIFT } from './config.js';
+import { Scroller } from './Scroller.js';
+
+const $ = (id) => document.getElementById(id);
+const STAMP_COLORS = ['#ff4d5a', '#ff9a2e', '#ffd92e', '#4ecb63', '#2fd0d0', '#4a8dff', '#a56bff'];
+const STAMPS_OWNED = 5; // 占位数据
+const pickKeys = (dictionary, keys) => Object.fromEntries(keys.map((k) => [k, dictionary[k]]));
+
+export class UI {
+  constructor({ onStart, onRestart, onTurbo, onShock, onItem, onDrift, onLookChange, onName }) {
+    this.rows = Array.from({ length: 4 }, (_, i) => {
+      const li = document.createElement('li');
+      li.innerHTML = `<b>${i + 1}</b><span></span>`;
+      $('rank-list').appendChild(li);
+      return li;
+    });
+
+    STAMP_COLORS.forEach((color, i) => {
+      const dot = document.createElement('i');
+      dot.style.setProperty('--c', color);
+      if (i < STAMPS_OWNED) dot.className = 'on';
+      $('stamp-dots').appendChild(dot);
+    });
+    $('stamp-count').textContent = `(${STAMPS_OWNED}/${STAMP_COLORS.length})`;
+    $('stamps').addEventListener('click', () => this.toast('7色集邮即将开放'));
+
+    this.#buildMenu(onLookChange, onName);
+    $('start-btn').addEventListener('click', onStart);
+    $('again-btn').addEventListener('click', onRestart);
+
+    $('total').textContent = RACE.duckCount;
+    this.skills = { turbo: onTurbo, shock: onShock, item: onItem };
+    this.skillButtons = { turbo: $('turbo-btn'), shock: $('shock-btn'), item: $('item-btn') };
+    // pointerdown 响应更跟手；click(detail=0) 兼容焦点回车触发
+    for (const [key, button] of Object.entries(this.skillButtons)) {
+      button.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        this.press(key);
+      });
+      button.addEventListener('click', (e) => e.detail === 0 && this.press(key));
+    }
+    this.#bindDrift(onDrift);
+
+    this.item = null; // 道具槽当前显示的道具
+    this.roulette = 0;
+    this.speedLevel = 0;
+    this.arc = $('drift-arc');
+    this.arcFill = this.arc.querySelector('.fill');
+  }
+
+  press(key) {
+    if (!this.skillButtons[key].disabled) this.skills[key]();
+  }
+
+  // 漂移按钮：按住进入漂移；手指在按钮上左右滑给方向
+  #bindDrift(onDrift) {
+    const button = $('drift-btn');
+    let id = null;
+    let from = 0;
+    button.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      id = e.pointerId;
+      from = e.clientX;
+      button.setPointerCapture(id);
+      button.classList.add('held');
+      onDrift(true, 0);
+    });
+    button.addEventListener('pointermove', (e) => {
+      if (e.pointerId !== id) return;
+      const dx = e.clientX - from;
+      onDrift(true, Math.abs(dx) > 14 ? Math.sign(dx) : 0);
+    });
+    const end = (e) => {
+      if (e.pointerId !== id) return;
+      id = null;
+      button.classList.remove('held');
+      onDrift(false, 0);
+    };
+    button.addEventListener('pointerup', end);
+    button.addEventListener('pointercancel', end);
+    button.addEventListener('lostpointercapture', end);
+  }
+
+  #buildMenu(onChange, onName) {
+    const groups = [];
+    const scrollers = [];
+    // picked(key) 判断是否选中；pick(key) 修改 PLAYER
+    const row = (id, options, picked, pick) => {
+      const scroller = new Scroller($(id));
+      scrollers.push(scroller);
+      const buttons = Object.entries(options).map(([key, option]) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'chip';
+        button.dataset.key = key;
+        if (option.swatch) {
+          const dot = document.createElement('i');
+          dot.style.background = option.swatch;
+          button.appendChild(dot);
+        }
+        button.append(option.label);
+        button.addEventListener('click', () => {
+          pick(key);
+          refresh();
+          onChange();
+        });
+        scroller.list.appendChild(button);
+        return [key, button];
+      });
+      groups.push({ buttons, picked, scroller });
+    };
+    const refresh = () => {
+      for (const { buttons, picked } of groups) {
+        for (const [key, button] of buttons) button.setAttribute('aria-pressed', String(picked(key)));
+      }
+      // 特别皮肤接管材质，质感选项暂时无效
+      $('finish-row').classList.toggle('muted', Boolean(SKINS[PLAYER.skin].special));
+    };
+    const skinRow = (id, keys) => row(id, pickKeys(SKINS, keys), (k) => PLAYER.skin === k, (k) => (PLAYER.skin = k));
+
+    row('model-picker', MODEL_OPTIONS, (k) => PLAYER.model === k, (k) => (PLAYER.model = k));
+    skinRow('special-picker', SKIN_GROUPS.special);
+    skinRow('couple-picker', SKIN_GROUPS.couple);
+    row('finish-picker', FINISHES, (k) => PLAYER.finish === k, (k) => {
+      PLAYER.finish = k;
+      if (SKINS[PLAYER.skin].special) PLAYER.skin = 'classic';
+    });
+    skinRow('skin-picker', SKIN_GROUPS.normal);
+    row('acc-picker', ACCESSORIES, (k) => PLAYER.accessories.includes(k), (k) => {
+      const list = PLAYER.accessories;
+      // 同一部位只戴一件，再点一次摘下
+      PLAYER.accessories = list.includes(k)
+        ? list.filter((a) => a !== k)
+        : [...list.filter((a) => ACCESSORIES[a].slot !== ACCESSORIES[k].slot), k];
+    });
+
+    // 分类标签
+    const tabs = [...document.querySelectorAll('.tabs button')];
+    const show = (name) => {
+      for (const tab of tabs) tab.setAttribute('aria-selected', String(tab.dataset.tab === name));
+      for (const panel of document.querySelectorAll('.tab-panel')) panel.classList.toggle('active', panel.dataset.panel === name);
+      for (const { buttons, scroller } of groups) {
+        // 让当前选中项滚进视野
+        const active = buttons.find(([, b]) => b.getAttribute('aria-pressed') === 'true')?.[1];
+        if (active && scroller.list.clientWidth) scroller.reveal(active);
+        scroller.sync();
+      }
+    };
+    for (const tab of tabs) tab.addEventListener('click', () => show(tab.dataset.tab));
+    refresh();
+    const skin = SKINS[PLAYER.skin];
+    show(skin.couple ? 'couple' : skin.special ? 'special' : 'normal');
+
+    const input = $('name-input');
+    input.value = PLAYER.name === '我' ? '' : PLAYER.name;
+    input.addEventListener('input', () => onName(input.value));
+    input.addEventListener('keydown', (e) => e.code === 'Enter' && input.blur());
+  }
+
+  setMode(mode) {
+    document.body.dataset.mode = mode;
+    if (mode !== 'race') {
+      this.speed(0);
+      this.driftArc(null);
+    }
+  }
+
+  update(race) {
+    race.ranking.slice(0, 4).forEach((duck, i) => {
+      const li = this.rows[i];
+      li.lastElementChild.textContent = duck.name;
+      li.classList.toggle('me', duck.isPlayer);
+    });
+    const p = race.player;
+    $('my-rank').textContent = p.finishRank || race.rankOf(p);
+    const progress = Math.min(1, Math.max(0, (p.s - RACE.startS) / (RACE.finishS - RACE.startS)));
+    $('progress-fill').style.width = `${progress * 100}%`;
+    $('progress-duck').style.left = `${progress * 100}%`;
+    $('distance').textContent = `${Math.max(0, Math.ceil(RACE.finishS - p.s))} m`;
+
+    for (const key of ['turbo', 'shock']) {
+      const button = this.skillButtons[key];
+      const left = race.cooldowns[key];
+      button.style.setProperty('--cd', left / SKILLS[key].cooldown);
+      button.classList.toggle('cooling', left > 0);
+      button.disabled = !race.running || left > 0 || Boolean(p.finishRank);
+      button.querySelector('em').textContent = left > 0 ? `${Math.ceil(left)}s` : '';
+    }
+    if (!this.roulette) this.#showItem(p.item);
+    $('drift-btn').disabled = Boolean(p.finishRank);
+  }
+
+  #showItem(key) {
+    const button = this.skillButtons.item;
+    button.disabled = !key || Boolean(this.roulette);
+    if (this.item === key) return;
+    this.item = key;
+    $('item-icon').textContent = key ? ITEMS[key].icon : '?';
+    $('item-label').textContent = key ? ITEMS[key].label : '道具';
+    button.classList.toggle('ready', Boolean(key));
+  }
+
+  // 0.5 秒轮盘，停在抽到的道具上
+  rollItem(key, duration = 500) {
+    const keys = Object.keys(ITEMS);
+    const button = this.skillButtons.item;
+    clearInterval(this.roulette);
+    clearTimeout(this.rouletteEnd);
+    let i = 0;
+    button.disabled = true;
+    button.classList.add('rolling');
+    this.roulette = setInterval(() => {
+      $('item-icon').textContent = ITEMS[keys[i++ % keys.length]].icon;
+    }, 65);
+    this.rouletteEnd = setTimeout(() => {
+      this.clearRoll();
+      this.#showItem(key);
+    }, duration);
+  }
+
+  clearRoll() {
+    clearInterval(this.roulette);
+    clearTimeout(this.rouletteEnd);
+    this.roulette = 0;
+    this.item = undefined;
+    this.skillButtons.item.classList.remove('rolling');
+  }
+
+  // 屏幕边缘速度线强度 0~1
+  speed(level) {
+    const k = Math.min(1, Math.max(0, level));
+    if (Math.abs(k - this.speedLevel) < 0.04 && (k || !this.speedLevel)) return;
+    this.speedLevel = k;
+    const el = $('speedlines');
+    el.style.opacity = k;
+    el.classList.toggle('on', k > 0);
+  }
+
+  // 漂移蓄力弧：state 为 { x, y, side, charge } 或 null
+  driftArc(state) {
+    if (!state) {
+      this.arc.style.display = 'none';
+      return;
+    }
+    const ratio = Math.min(1, state.charge / DRIFT.charge);
+    this.arc.style.display = 'block';
+    this.arc.style.transform = `translate(${state.x}px, ${state.y}px) scaleX(${state.side})`;
+    this.arcFill.style.strokeDasharray = `${ratio * 100} 100`;
+    this.arc.classList.toggle('full', ratio >= 1);
+  }
+
+  // 换位瞬间的紫金闪屏
+  flash() {
+    const el = $('flash');
+    el.classList.remove('on');
+    void el.offsetWidth;
+    el.classList.add('on');
+  }
+
+  toast(text) {
+    const el = $('toast');
+    el.textContent = text;
+    el.classList.remove('show');
+    void el.offsetWidth; // 重启动画
+    el.classList.add('show');
+  }
+
+  countdown(text) {
+    const el = $('countdown');
+    el.textContent = text;
+    el.classList.remove('pop');
+    void el.offsetWidth;
+    if (text) el.classList.add('pop');
+  }
+
+  showResult(rank, seconds) {
+    $('result-rank').textContent = `第 ${rank} 名`;
+    $('result-time').textContent = `用时 ${seconds.toFixed(1)} 秒 · 共 ${RACE.duckCount} 只鸭`;
+    $('result').hidden = false;
+  }
+
+  hideResult() {
+    $('result').hidden = true;
+  }
+}

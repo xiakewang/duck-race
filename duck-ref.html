@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>3D 盲盒果冻鸭材质与 Q 弹物理预览</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+    body { overflow: hidden; background: #121826; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    #ui {
+      position: fixed; top: 16px; right: 16px; width: 240px;
+      background: rgba(20, 26, 40, 0.82); backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 14px;
+      padding: 16px; color: #fff; box-shadow: 0 12px 32px rgba(0,0,0,0.4);
+    }
+    h3 { font-size: 14px; margin-bottom: 12px; color: #f8fafc; letter-spacing: 0.5px; }
+    .presets { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 14px; }
+    button {
+      background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15);
+      color: #fff; padding: 8px; border-radius: 8px; cursor: pointer; font-size: 12px;
+      transition: all 0.15s;
+    }
+    button:hover { background: rgba(255,255,255,0.18); transform: translateY(-1px); }
+    button.active { border-color: #38bdf8; background: rgba(56, 189, 248, 0.22); }
+    .slider-row { margin-bottom: 10px; font-size: 12px; color: #cbd5e1; }
+    .slider-row label { display: flex; justify-content: space-between; margin-bottom: 4px; }
+    input[type="range"] { width: 100%; accent-color: #38bdf8; }
+    #bump-btn {
+      width: 100%; margin-top: 6px; padding: 10px; font-weight: 600;
+      background: linear-gradient(135deg, #f43f5e, #fb923c); border: none;
+    }
+    #hint {
+      position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%);
+      color: rgba(255,255,255,0.65); font-size: 13px; pointer-events: none;
+    }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="ui">
+    <h3>果冻鸭材质实验室</h3>
+    <div class="presets">
+      <button class="active" data-color="#ff4d79" data-atten="#ff0a47">草莓果冻</button>
+      <button data-color="#34d399" data-atten="#059669">青柠薄荷</button>
+      <button data-color="#fbbf24" data-atten="#d97706">芒果布丁</button>
+      <button data-color="#a78bfa" data-atten="#6d28d9">葡萄汽水</button>
+    </div>
+    <div class="slider-row">
+      <label><span>果冻透光度</span><span id="val-trans">0.92</span></label>
+      <input id="ctrl-trans" type="range" min="0.2" max="1" step="0.02" value="0.92" />
+    </div>
+    <div class="slider-row">
+      <label><span>表面水润反光</span><span id="val-rough">0.10</span></label>
+      <input id="ctrl-rough" type="range" min="0.02" max="0.5" step="0.02" value="0.10" />
+    </div>
+    <button id="bump-btn">模拟河道碰撞 (Q弹形变)</button>
+  </div>
+  <div id="hint">鼠标拖拽旋转视角 · 点击鸭子或右上角按钮触发 Q 弹果冻回弹</div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+    // 1. 场景与工作室级环境反射（决定果冻质感的关键）
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color('#131b2e');
+    scene.fog = new THREE.FogExp2('#131b2e', 0.045);
+
+    const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.1, 100);
+    camera.position.set(3.2, 2.4, 3.8);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.15;
+    document.body.appendChild(renderer.domElement);
+
+    const pmremGenerator = new THREE.PMREMGenerator(renderer);
+    scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.target.set(0, 0.55, 0);
+
+    // 灯光补充高光边缘
+    const dirLight = new THREE.DirectionalLight(0xffffff, 1.8);
+    dirLight.position.set(4, 7, 5);
+    scene.add(dirLight);
+
+    // 2. 果冻物理材质配置
+    const jellyMaterial = new THREE.MeshPhysicalMaterial({
+      color: new THREE.Color('#ff4d79'),
+      attenuationColor: new THREE.Color('#ff0a47'),
+      attenuationDistance: 0.75,
+      transmission: 0.92,     // 高透光折射
+      thickness: 1.4,         // 模拟果冻厚度
+      ior: 1.44,              // 近似明胶/硅胶折射率
+      roughness: 0.10,        // 湿润光滑表面
+      metalness: 0.0,
+      clearcoat: 1.0,         // 外层水膜高光
+      clearcoatRoughness: 0.06,
+      sheen: 0.25,
+      sheenColor: new THREE.Color('#ffffff')
+    });
+
+    const beakMaterial = new THREE.MeshPhysicalMaterial({
+      color: '#ff9f1c', roughness: 0.18, transmission: 0.45, thickness: 0.5, ior: 1.4
+    });
+    const eyeMaterial = new THREE.MeshStandardMaterial({ color: '#111111', roughness: 0.08 });
+
+    // 3. 拼装潮玩比例小黄鸭模型
+    const duckRoot = new THREE.Group();
+    const duckMeshGroup = new THREE.Group(); // 用于做 Q 弹形变缩放
+    duckRoot.add(duckMeshGroup);
+    scene.add(duckRoot);
+
+    // 身体
+    const bodyGeo = new THREE.SphereGeometry(0.75, 48, 36);
+    bodyGeo.scale(1.05, 0.82, 1.22);
+    const body = new THREE.Mesh(bodyGeo, jellyMaterial);
+    body.position.set(0, 0.52, 0);
+    duckMeshGroup.add(body);
+
+    // 翘尾巴
+    const tailGeo = new THREE.ConeGeometry(0.28, 0.42, 24);
+    const tail = new THREE.Mesh(tailGeo, jellyMaterial);
+    tail.position.set(0, 0.72, -0.82);
+    tail.rotation.x = -Math.PI * 0.32;
+    duckMeshGroup.add(tail);
+
+    // 头部
+    const headGeo = new THREE.SphereGeometry(0.5, 48, 36);
+    const head = new THREE.Mesh(headGeo, jellyMaterial);
+    head.position.set(0, 1.18, 0.45);
+    duckMeshGroup.add(head);
+
+    // 扁嘴
+    const beakGeo = new THREE.SphereGeometry(0.24, 32, 24);
+    beakGeo.scale(1.15, 0.48, 1.35);
+    const beak = new THREE.Mesh(beakGeo, beakMaterial);
+    beak.position.set(0, 1.12, 0.92);
+    duckMeshGroup.add(beak);
+
+    // 左右小翅膀
+    const wingGeo = new THREE.SphereGeometry(0.32, 32, 24);
+    wingGeo.scale(0.38, 0.72, 1.15);
+    const leftWing = new THREE.Mesh(wingGeo, jellyMaterial);
+    leftWing.position.set(0.74, 0.58, -0.05);
+    leftWing.rotation.z = -0.22;
+    const rightWing = leftWing.clone();
+    rightWing.position.x = -0.74;
+    rightWing.rotation.z = 0.22;
+    duckMeshGroup.add(leftWing, rightWing);
+
+    // 豆豆眼
+    const eyeGeo = new THREE.SphereGeometry(0.065, 20, 20);
+    const leftEye = new THREE.Mesh(eyeGeo, eyeMaterial);
+    leftEye.position.set(0.24, 1.28, 0.84);
+    const rightEye = leftEye.clone();
+    rightEye.position.x = -0.24;
+    duckMeshGroup.add(leftEye, rightEye);
+
+    // 果冻内部悬浮小气泡（增强通透立体感）
+    const bubbleMat = new THREE.MeshPhysicalMaterial({
+      color: '#ffffff', roughness: 0.05, transmission: 0.95, ior: 1.1
+    });
+    for (let i = 0; i < 14; i++) {
+      const r = 0.025 + Math.random() * 0.035;
+      const b = new THREE.Mesh(new THREE.SphereGeometry(r, 16, 16), bubbleMat);
+      b.position.set(
+        (Math.random() - 0.5) * 0.7,
+        0.35 + Math.random() * 0.8,
+        (Math.random() - 0.5) * 0.8
+      );
+      duckMeshGroup.add(b);
+    }
+
+    // 4. 动态波浪水面
+    const waterGeo = new THREE.PlaneGeometry(18, 18, 64, 64);
+    waterGeo.rotateX(-Math.PI / 2);
+    const waterMat = new THREE.MeshStandardMaterial({
+      color: '#0ea5e9', roughness: 0.15, metalness: 0.1, transparent: true, opacity: 0.78
+    });
+    const water = new THREE.Mesh(waterGeo, waterMat);
+    water.position.y = 0.12;
+    scene.add(water);
+
+    // 5. Q 弹果冻弹簧物理状态
+    let squash = 0;        // 当前形变量
+    let squashVel = 0;     // 形变速度
+    function triggerWobble(force = 0.38) {
+      squashVel = -force;
+    }
+
+    // 点击鸭子或按钮触发弹跳
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+    window.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('#ui')) return;
+      pointer.x = (e.clientX / window.innerWidth) * 2 - 1;
+      pointer.y = -(e.clientY / window.innerHeight) * 2 + 1;
+      raycaster.setFromCamera(pointer, camera);
+      if (raycaster.intersectObjects(duckMeshGroup.children).length > 0) {
+        triggerWobble(0.45);
+      }
+    });
+
+    // UI 控制绑定
+    document.querySelectorAll('.presets button').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.presets button').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        jellyMaterial.color.set(btn.dataset.color);
+        jellyMaterial.attenuationColor.set(btn.dataset.atten);
+        triggerWobble(0.32);
+      });
+    });
+
+    document.getElementById('ctrl-trans').addEventListener('input', (e) => {
+      const v = parseFloat(e.target.value);
+      jellyMaterial.transmission = v;
+      document.getElementById('val-trans').textContent = v.toFixed(2);
+    });
+
+    document.getElementById('ctrl-rough').addEventListener('input', (e) => {
+      const v = parseFloat(e.target.value);
+      jellyMaterial.roughness = v;
+      document.getElementById('val-rough').textContent = v.toFixed(2);
+    });
+
+    document.getElementById('bump-btn').addEventListener('click', () => triggerWobble(0.48));
+
+    // 6. 动画循环
+    const clock = new THREE.Clock();
+    const waterPos = waterGeo.attributes.position;
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(clock.getDelta(), 0.05);
+      const t = clock.getElapsedTime();
+
+      // 水面波动
+      for (let i = 0; i < waterPos.count; i++) {
+        const x = waterPos.getX(i);
+        const z = waterPos.getZ(i);
+        const y = Math.sin(x * 1.4 + t * 2.5) * 0.04 + Math.cos(z * 1.6 + t * 2.1) * 0.04;
+        waterPos.setY(i, y);
+      }
+      waterPos.needsUpdate = true;
+      waterGeo.computeVertexNormals();
+
+      // 鸭子随波浪起伏摇摆
+      duckRoot.position.y = Math.sin(t * 2.6) * 0.045;
+      duckRoot.rotation.z = Math.sin(t * 2.1) * 0.06;
+      duckRoot.rotation.x = Math.cos(t * 1.8) * 0.04;
+
+      // 弹簧阻尼公式（模拟果冻回弹）
+      const stiffness = 180;
+      const damping = 9;
+      const force = -stiffness * squash - damping * squashVel;
+      squashVel += force * dt;
+      squash += squashVel * dt;
+
+      // 体积守恒缩放：Y 轴压扁时，X 和 Z 轴向外鼓起
+      const scaleY = Math.max(0.55, 1 + squash);
+      const scaleXZ = 1 / Math.sqrt(scaleY);
+      duckMeshGroup.scale.set(scaleXZ, scaleY, scaleXZ);
+
+      controls.update();
+      renderer.render(scene, camera);
+    }
+    animate();
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+  </script>
+</body>
+</html>

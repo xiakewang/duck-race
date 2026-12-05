@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#a9e1ff" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🦆</text></svg>" />
+  <title>3D 小黄鸭河道漂流赛</title>
+</head>
+<body data-mode="menu">
+  <div id="app"></div>
+  <div id="loading" role="status">鸭子下水中…</div>
+  <div id="speedlines" aria-hidden="true"></div>
+  <div id="flash" aria-hidden="true"></div>
+
+  <div id="hud">
+    <section id="status" class="panel race-only">
+      <div class="my-rank">第 <strong id="my-rank">-</strong> / <span id="total">80</span> 名</div>
+      <div class="progress"><div id="progress-fill"></div><span id="progress-duck">🦆</span></div>
+      <div class="distance"><span id="distance"></span></div>
+    </section>
+
+    <section id="leaderboard" class="panel race-only" aria-label="实时排行榜">
+      <h2>实时排行</h2>
+      <ol id="rank-list"></ol>
+    </section>
+
+    <button id="stamps" class="panel race-only" type="button">
+      <span class="stamp-title">7色集邮 <span id="stamp-count"></span></span>
+      <span id="stamp-dots"></span>
+    </button>
+
+    <div id="toast" role="status"></div>
+    <div id="countdown" aria-live="assertive"></div>
+
+    <svg id="drift-arc" viewBox="0 0 60 90" aria-hidden="true">
+      <path class="track" d="M12 8 C54 24 54 66 12 82" pathLength="100" />
+      <path class="fill" d="M12 82 C54 66 54 24 12 8" pathLength="100" />
+    </svg>
+
+    <footer id="dock" class="race-only">
+      <button id="drift-btn" class="item drift" type="button" aria-label="漂移(Shift+方向)">
+        <span class="icon">🌀</span><span class="label">漂移</span><kbd>Shift</kbd>
+      </button>
+      <div class="items">
+        <button id="item-btn" class="item slot" type="button" aria-label="使用道具(E)" disabled>
+          <span class="icon" id="item-icon">?</span><span class="label" id="item-label">道具</span><kbd>E</kbd>
+        </button>
+        <button id="shock-btn" class="item shock" type="button" aria-label="水浪震波(Q)">
+          <span class="icon">💦</span><span class="label">震波</span><kbd>Q</kbd><em></em>
+        </button>
+        <button id="turbo-btn" class="item turbo" type="button" aria-label="涡轮冲刺(空格)">
+          <span class="icon">🚀</span><span class="label">冲刺</span><kbd>空格</kbd><em></em>
+        </button>
+      </div>
+    </footer>
+
+    <section id="menu" class="panel">
+      <h1>小黄鸭漂流赛</h1>
+      <label class="name-row"><b>昵称</b><input id="name-input" type="text" maxlength="8" placeholder="我" autocomplete="off" spellcheck="false" /></label>
+      <div class="picker"><b>造型</b><div id="model-picker"></div></div>
+
+      <div class="tabs" role="tablist">
+        <button type="button" role="tab" data-tab="special">✨ 特别限定</button>
+        <button type="button" role="tab" data-tab="couple">💕 情侣CP</button>
+        <button type="button" role="tab" data-tab="normal">配色质感</button>
+        <button type="button" role="tab" data-tab="acc">头饰配饰</button>
+      </div>
+      <div class="tab-panels">
+        <div class="tab-panel" data-panel="special">
+          <div class="picker"><b>限定</b><div id="special-picker"></div></div>
+          <p class="note">整套接管材质、专属部件与尾流粒子</p>
+        </div>
+        <div class="tab-panel" data-panel="couple">
+          <div class="picker"><b>CP</b><div id="couple-picker"></div></div>
+          <p class="note">开局会出现“我的CP”，靠近 6 米内触发甜蜜加速</p>
+        </div>
+        <div class="tab-panel" data-panel="normal">
+          <div class="picker" id="finish-row"><b>质感</b><div id="finish-picker"></div></div>
+          <div class="picker"><b>配色</b><div id="skin-picker"></div></div>
+        </div>
+        <div class="tab-panel" data-panel="acc">
+          <div class="picker"><b>配饰</b><div id="acc-picker"></div></div>
+          <p class="note">同一部位只能戴一件，再点一次摘下</p>
+        </div>
+      </div>
+
+      <p class="hint">A/D 变道 · Shift+A/D 漂移 · 空格冲刺 · Q 震波 · E 道具</p>
+      <button id="start-btn" class="primary" type="button">开始漂流</button>
+    </section>
+
+    <section id="result" class="panel" hidden>
+      <p>冲线啦！</p>
+      <strong id="result-rank"></strong>
+      <p id="result-time"></p>
+      <button id="again-btn" class="primary" type="button">再来一局</button>
+    </section>
+  </div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

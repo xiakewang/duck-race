@@ -1,0 +1,161 @@
+// 通用发光粒子：一次绘制，形状在片元着色器里画(光点/星芒/爱心/金币/气泡/火花/叶子/浪花)
+import * as THREE from 'three';
+
+const MAX = 1400;
+export const SHAPE = { glow: 0, star: 1, heart: 2, coin: 3, bubble: 4, spark: 5, leaf: 6, wave: 7 };
+
+export class Particles {
+  constructor(scene) {
+    const geometry = new THREE.BufferGeometry();
+    const attribute = (name, size) => {
+      const a = new THREE.BufferAttribute(new Float32Array(MAX * size), size);
+      a.setUsage(THREE.DynamicDrawUsage);
+      geometry.setAttribute(name, a);
+      return a;
+    };
+    this.position = attribute('position', 3);
+    this.color = attribute('aColor', 4); // rgb + alpha
+    this.params = attribute('aParams', 3); // 世界尺寸, 形状, 旋转
+    geometry.setDrawRange(0, 0);
+
+    this.material = new THREE.ShaderMaterial({
+      uniforms: { uScale: { value: 600 } },
+      vertexShader: /* glsl */ `
+        attribute vec4 aColor;
+        attribute vec3 aParams;
+        uniform float uScale;
+        varying vec4 vColor;
+        varying vec2 vShape;
+        void main() {
+          vColor = aColor;
+          vShape = aParams.yz;
+          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          gl_Position = projectionMatrix * mv;
+          gl_PointSize = min(90.0, aParams.x * uScale * projectionMatrix[1][1] / max(0.1, -mv.z));
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        varying vec4 vColor;
+        varying vec2 vShape;
+        void main() {
+          vec2 p = (gl_PointCoord - 0.5) * 2.0;
+          p.y = -p.y;
+          float c = cos(vShape.y), s = sin(vShape.y);
+          int shape = int(vShape.x + 0.5);
+          vec3 color = vColor.rgb;
+          float a = 0.0;
+          float r = length(p);
+          if (shape == 0) {
+            a = pow(max(0.0, 1.0 - r), 1.5);
+            color = mix(color, vec3(1.0), pow(max(0.0, 1.0 - r * 2.0), 2.0));
+          } else if (shape == 1) {
+            vec2 q = abs(mat2(c, -s, s, c) * p);
+            float cross = max(0.0, 1.0 - (q.x * 9.0 * q.y + r));
+            a = clamp(cross * 1.6 + pow(max(0.0, 1.0 - r * 2.4), 2.0), 0.0, 1.0);
+            color = mix(color, vec3(1.0), max(0.0, 1.0 - r * 2.2));
+          } else if (shape == 2) {
+            vec2 q = p * 1.25;
+            q.y += 0.15;
+            q.x = abs(q.x);
+            q.y -= sqrt(q.x) * 0.55;
+            float d = length(q) - 0.72;
+            a = 1.0 - smoothstep(-0.06, 0.06, d);
+            color = mix(color, vec3(1.0), smoothstep(0.35, 0.0, length(p - vec2(-0.3, 0.3))) * 0.8);
+          } else if (shape == 3) {
+            vec2 q = vec2(p.x / max(0.22, abs(c)), p.y); // 绕竖轴翻转
+            float d = length(q);
+            a = 1.0 - smoothstep(0.86, 0.94, d);
+            color = mix(color, color * 0.6, smoothstep(0.52, 0.6, d) * (1.0 - smoothstep(0.72, 0.8, d)));
+            color = mix(color, color * 0.6, step(max(abs(q.x), abs(q.y)), 0.22));
+            color += vec3(0.5) * smoothstep(0.12, 0.0, abs(q.x + q.y - 0.55));
+          } else if (shape == 4) {
+            a = (smoothstep(0.55, 0.88, r) + 0.18) * (1.0 - smoothstep(0.9, 0.98, r));
+            float glint = smoothstep(0.24, 0.1, length(p - vec2(-0.32, 0.36)));
+            color = mix(color, vec3(1.0), glint);
+            a = max(a, glint);
+          } else if (shape == 6) {
+            vec2 q = mat2(c, -s, s, c) * p;
+            float d = abs(q.y) - 0.46 * (1.0 - q.x * q.x);
+            a = (1.0 - smoothstep(-0.05, 0.05, d)) * step(abs(q.x), 1.0);
+            color *= 1.0 - 0.35 * (1.0 - smoothstep(0.03, 0.09, abs(q.y)));
+          } else if (shape == 7) {
+            // 浮世绘卷浪：蓝色月牙 + 白色浪头
+            float outer = length(p - vec2(0.0, -0.05));
+            float inner = length(p - vec2(0.26, -0.28));
+            a = (1.0 - smoothstep(0.86, 0.94, outer)) * smoothstep(0.62, 0.7, inner);
+            color = mix(color, vec3(1.0), smoothstep(0.62, 0.8, outer));
+            color = mix(color, vec3(1.0), (1.0 - smoothstep(0.7, 0.86, inner)) * 0.9);
+          } else {
+            a = 1.0 - smoothstep(0.35, 0.9, r);
+          }
+          a *= vColor.a;
+          if (a < 0.02) discard;
+          gl_FragColor = vec4(color, a);
+          #include <colorspace_fragment>
+        }
+      `,
+      transparent: true,
+      depthWrite: false
+    });
+
+    this.points = new THREE.Points(geometry, this.material);
+    this.points.frustumCulled = false;
+    this.points.renderOrder = 6;
+    scene.add(this.points);
+    this.live = [];
+    this.instant = []; // 只显示一帧(连线、环绕物)
+    this.tmp = new THREE.Color();
+  }
+
+  // 生成一颗：速度/重力/寿命/起止尺寸
+  emit(x, y, z, { color = '#ffffff', size = 0.2, shape = SHAPE.glow, life = 0.6, vx = 0, vy = 0, vz = 0, gravity = 0, alpha = 1, spin = 0, grow = 0 }) {
+    if (this.live.length >= MAX - 200) this.live.shift();
+    this.tmp.set(color);
+    this.live.push({ x, y, z, vx, vy, vz, r: this.tmp.r, g: this.tmp.g, b: this.tmp.b, size, shape, life, max: life, gravity, alpha, spin, grow, angle: Math.random() * 6.28 });
+  }
+
+  // 本帧直接画一颗
+  draw(x, y, z, color, size, shape = SHAPE.glow, alpha = 1) {
+    this.tmp.set(color);
+    this.instant.push({ x, y, z, r: this.tmp.r, g: this.tmp.g, b: this.tmp.b, size, shape, alpha, angle: 0 });
+  }
+
+  clear() {
+    this.live.length = 0;
+    this.instant.length = 0;
+  }
+
+  // viewHeight 为绘制缓冲高度(像素)
+  update(dt, viewHeight) {
+    this.material.uniforms.uScale.value = viewHeight / 2;
+    let n = 0;
+    const write = (p, alpha, size) => {
+      if (n >= MAX) return;
+      this.position.setXYZ(n, p.x, p.y, p.z);
+      this.color.setXYZW(n, p.r, p.g, p.b, alpha);
+      this.params.setXYZ(n, size, p.shape, p.angle);
+      n++;
+    };
+    let keep = 0;
+    for (const p of this.live) {
+      if ((p.life -= dt) <= 0) continue;
+      p.vy -= p.gravity * dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.z += p.vz * dt;
+      p.angle += p.spin * dt;
+      const age = 1 - p.life / p.max;
+      write(p, p.alpha * Math.min(1, (p.life / p.max) * 2.5), p.size * (1 + p.grow * age));
+      this.live[keep++] = p;
+    }
+    this.live.length = keep;
+    for (const p of this.instant) write(p, p.alpha, p.size);
+    this.instant.length = 0;
+    this.points.geometry.setDrawRange(0, n);
+    for (const a of [this.position, this.color, this.params]) {
+      a.clearUpdateRanges();
+      a.addUpdateRange(0, Math.max(1, n) * a.itemSize);
+      a.needsUpdate = true;
+    }
+  }
+}
