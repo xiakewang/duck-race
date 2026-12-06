@@ -25,7 +25,8 @@ export class Extras {
       const on = $('auto-skill').getAttribute('aria-pressed') !== 'true';
       $('auto-skill').setAttribute('aria-pressed', String(on));
       onAuto(on);
-      toast(on ? '自动技能：开' : '自动技能：关');
+      $('auto-skill').textContent = on ? '自动技能：开' : '自动技能：关';
+      toast(on ? '自动技能：开 · 拿到道具 0.4 秒后自动释放' : '自动技能：关');
     });
     const spectate = $('spectate');
     spectate.querySelectorAll('[data-cam]').forEach((b) =>

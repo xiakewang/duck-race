@@ -1,7 +1,7 @@
 // 比赛逻辑(纯模拟，不碰渲染)：水流、涌浪、追赶、操控与漂移、机关、水怪与水柱、道具、碰撞打转、CP 羁绊、排名
 import { random, seedRandom, unseedRandom } from './rng.js';
 import * as THREE from 'three';
-import { RACE, COURSE, PLAYER, SKINS, SKILLS, SPIN, ITEMS, DRIFT, HANDLING, COUPLE, RUBBER_BAND, SWAP, RAMP, AI_SKIN_WEIGHTS, AI_FINISH_WEIGHTS, AI_ACCESSORY_CHANCE, ACCESSORIES, MODEL_OPTIONS } from './config.js';
+import { MONSTER, RACE, COURSE, PLAYER, SKINS, SKILLS, SPIN, ITEMS, DRIFT, HANDLING, COUPLE, RUBBER_BAND, SWAP, RAMP, AI_SKIN_WEIGHTS, AI_FINISH_WEIGHTS, AI_ACCESSORY_CHANCE, ACCESSORIES, MODEL_OPTIONS } from './config.js';
 import { JellySpring } from './Spring.js';
 import { getWaveHeight, surgeAt } from './Track.js';
 import { randomNames } from './names.js';
@@ -150,6 +150,8 @@ export class Race {
         fenceT: 0,
         item: null,
         itemRoll: 0,
+        slimeK: 0, // 黏液减速程度 0~1
+        autoFail: 0,
         frozen: 0, // 冰壶：被冻住的剩余秒数
         bomb: 0, // 炸弹倒计时(携带者)
         bombCool: 0,
@@ -595,6 +597,11 @@ export class Race {
     if (duck.spinT > 0) target *= 0.4;
     if (duck.finishRank) target = Math.max(0, Math.min(6, (this.track.length - 8 - duck.s) * 0.2));
 
+    // 紫色残留区黏液减速：巨无霸/腾空免疫；进入迅速陷入，驶出后约 0.35 s 平滑恢复
+    const mired = duck.giant <= 0 && duck.lift <= 0.05 && duck.hop <= 0 && !duck.finishRank && this.hazards.inSlime(duck);
+    duck.slimeK = mired ? damp(duck.slimeK, 1, 14, dt) : damp(duck.slimeK, 0, 9, dt);
+    if (duck.slimeK < 0.01) duck.slimeK = 0;
+    target *= 1 - MONSTER.slimeSlow * duck.slimeK;
     duck.vs = damp(duck.vs, target, 4, dt);
 
     if (duck.isPlayer && !duck.finishRank && !this.nature && !this.daily) this.#steerPlayer(duck, dt);
@@ -657,10 +664,17 @@ export class Race {
             duck.autoArmed = true;
             duck.itemTimer = 0.4;
           }
-          if ((duck.itemTimer -= dt) <= 0 && duck.itemRoll <= 0) this.#useItem(duck);
+          if ((duck.itemTimer -= dt) <= 0 && duck.itemRoll <= 0 && this.#useItem(duck) === null && duck.item && ++duck.autoFail >= 3) {
+            // 目标一直找不到(换位/抓钩等)：自动模式下也要清空道具槽，不让技能卡在手里
+            duck.item = null;
+            duck.autoFail = 0;
+          }
         } else duck.autoArmed = false;
       } else if ((duck.itemTimer -= dt) <= 0) this.#useItem(duck);
-    } else if (!duck.item) duck.autoArmed = false;
+    } else if (!duck.item) {
+      duck.autoArmed = false;
+      duck.autoFail = 0;
+    }
   }
 
   // 按名次与到第 1 名的距离决定基础速度系数
@@ -844,9 +858,15 @@ export class Race {
           this.recordHarm(other, hero);
         }
       } else {
-        this.#spin(other, SPIN.duration, 1, side);
-        other.vl = side * 5;
-        other.vs += ns * dir * 3;
+        // 氮气冲刺：直接把对方狠狠撞飞弹开
+        other.frozen = 0;
+        other.vl = side * 9;
+        other.vs = Math.max(other.vs, hero.vs * 0.8) + 6;
+        if (this.#launch(other, 1.0, 2.8, 'fling')) {
+          other.immune = 1.2;
+          this.recordHarm(other, hero);
+          hero.giantHits++;
+        }
       }
       this.#quip(other, heroPower === 'giant' ? 'flung' : 'crash');
       if (heroPower === 'giant') this.#quip(hero, 'giant');
@@ -1080,6 +1100,8 @@ export class Race {
     } else if (key === 'nitro') {
       duck.nitro = ITEMS.nitro.duration;
       duck.dash = 0.35;
+      duck.vs += 9; // 瞬间爆发
+      duck.kick = 1;
       this.#quip(duck, 'boost');
     } else if (key === 'ink') {
       this.#useInk(duck);
@@ -1156,15 +1178,21 @@ export class Race {
       this.events.push({ type: 'inkMiss', from: duck });
       return;
     }
-    // AI 被打中：糊一脸看不清，短暂减速并斗鸡眼；玩家被打中的是屏幕上的墨团
-    if (!target.isPlayer && target.giant <= 0) {
-      target.slow = Math.max(target.slow, 1.2);
-      this.#face(target, 'derpy', 1.6);
-      this.wobble(target, 3);
+    // 主目标之外，周围/前方最多再有 3 只一起中招
+    const extras = rivals.filter((d) => d !== target && near(d) < 16).sort((x, y) => near(x) - near(y)).slice(0, 3);
+    const targets = [target, ...extras];
+    for (const t of targets) {
+      // AI 被打中：糊一脸看不清，减速并斗鸡眼；玩家被打中的是屏幕上的墨团
+      if (!t.isPlayer && t.giant <= 0) {
+        t.slow = Math.max(t.slow, 1.6);
+        t.turbo = t.boost = 0;
+        this.#face(t, 'derpy', 2);
+        this.wobble(t, 3.5);
+      }
+      this.#quip(t, 'inked');
+      this.recordHarm(t, duck);
     }
-    this.#quip(target, 'zap');
-    this.recordHarm(target, duck);
-    this.events.push({ type: 'ink', from: duck, target });
+    this.events.push({ type: 'ink', from: duck, target, targets });
   }
 
   // 震荡冲击波：以自己为中心震开范围内所有鸭，打断它们的加速与漂移
@@ -1188,6 +1216,7 @@ export class Race {
       d.wobbleCooldown = 0;
       this.wobble(d, 3.8);
       this.recordHarm(d, duck);
+      if (this.#launch(d, 1.25, 3.6, 'blast')) d.immune = Math.max(d.immune, 1);
       hits++;
     }
     this.wobble(duck, 2.5);
@@ -1329,6 +1358,7 @@ export class Race {
       d.turbo = 0;
       d.wobbleCooldown = 0;
       this.wobble(d, 3.5);
+      if (this.#launch(d, 1.0, 2.4, 'blast')) d.immune = Math.max(d.immune, 0.8);
       hits++;
     }
     this.wobble(p, 2);

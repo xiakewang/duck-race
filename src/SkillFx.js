@@ -88,6 +88,17 @@ export class SkillFx {
     }
     for (let i = ice; i < ICE_POOL; i++) this.ice[i].visible = false;
 
+    // 主角陷入紫色残留区：脚下冒紫色黏液泡(每帧最多 2 颗，复用共享粒子)
+    const me = focus;
+    if (me.slimeK > 0.25) {
+      const n = Math.random() < dt * 26 ? 2 : Math.random() < dt * 26 ? 1 : 0;
+      for (let i = 0; i < n; i++) {
+        this.particles.emit(me.position.x + (Math.random() - 0.5) * 1.6, me.position.y + 0.15, me.position.z + (Math.random() - 0.5) * 1.6, {
+          color: Math.random() < 0.5 ? '#b57bff' : '#7a35d8', shape: SHAPE.bubble, size: 0.22 + Math.random() * 0.28, life: 0.7, vy: 1.3 + Math.random()
+        });
+      }
+    }
+
     // 毒奶诱饵：脚下发光鱼饵标记，临近触发时闪得更急
     for (const bait of race.baits) {
       const p = bait.target.position;

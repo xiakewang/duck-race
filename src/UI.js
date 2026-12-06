@@ -352,26 +352,44 @@ export class UI {
     el.classList.add('show');
   }
 
-  // 墨汁弹命中玩家：墨迹散在屏幕四周边缘(半透明渐变)，中央 45% 区域保持清晰，约 1.8 秒后淡出
+  // 墨汁弹命中玩家：大面积墨团 + 溅射飞沫糊满视野(约 75~85%，只留零星缝隙)，缓缓下流，2.6 秒后淡出
   inkSplat() {
     const layer = $('ink');
     layer.replaceChildren();
-    const total = ITEMS.ink.splat;
-    const blobs = ITEMS.ink.blobs + 3;
-    for (let i = 0; i < blobs; i++) {
+    const w = innerWidth;
+    const h = innerHeight;
+    const cols = 5;
+    const rows = 3;
+    const skip = new Set([Math.floor(Math.random() * cols * rows), Math.floor(Math.random() * cols * rows)]); // 留两条缝
+    const rand = (a, b) => a + Math.random() * (b - a);
+    const add = (x, y, size, { drop, delay, squash = 1, drip = true }) => {
       const blob = document.createElement('i');
-      const size = 130 + Math.random() * 170;
-      // 在四条边缘带上取点：x/y 至少有一个落在中央 45% 之外
-      const edge = i % 4;
-      const along = 8 + Math.random() * 84;
-      const depth = Math.random() * 16;
-      const x = edge === 0 ? depth : edge === 1 ? 100 - depth : along;
-      const y = edge === 2 ? depth : edge === 3 ? 100 - depth : along;
-      blob.style.cssText = `--s:${size}px;--px:${x}%;--py:${y}%;--d:${total * 0.6 + Math.random() * 0.2}s;--r:${Math.random() * 60 - 30}deg;--drop:${6 + Math.random() * 8}vh;animation-delay:${Math.random() * 0.12}s`;
+      if (drip) blob.className = 'drip';
+      blob.style.cssText = `--s:${size}px;--sq:${squash};--px:${x}px;--py:${y}px;--r:${rand(-40, 40)}deg;--drop:${drop}vh;--br:${[1, 2, 3, 4].map(() => Math.round(rand(38, 62)) + '%').join(' ')} / ${[1, 2, 3, 4].map(() => Math.round(rand(38, 62)) + '%').join(' ')};animation-delay:${delay}s`;
       layer.appendChild(blob);
+    };
+    const base = Math.max(w / cols, h / rows) * 1.35;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        if (skip.has(r * cols + c)) continue;
+        add((c + 0.5 + rand(-0.25, 0.25)) * (w / cols), (r + 0.5 + rand(-0.25, 0.25)) * (h / rows), base * rand(0.85, 1.2), { drop: rand(8, 20), delay: rand(0, 0.22) });
+      }
+    }
+    // 溅射飞沫：大小不一、略拉长的小墨点，散落在整个画面
+    for (let i = 0; i < 26; i++) {
+      add(rand(0, w), rand(0, h), rand(18, 70), { drop: rand(10, 26), delay: rand(0, 0.3), squash: rand(0.6, 1.5), drip: false });
     }
     clearTimeout(this.inkTimer);
-    this.inkTimer = setTimeout(() => layer.replaceChildren(), 2400);
+    this.inkTimer = setTimeout(() => layer.replaceChildren(), 3800);
+  }
+
+  // 踩进水怪紫色残留区：画面底部边缘一层柔和紫光(只在档位变化时写样式)
+  slime(k) {
+    const el = $('slime');
+    const level = Math.round(k * 5) / 5;
+    if (level === this.slimeLevel) return;
+    this.slimeLevel = level;
+    el.style.opacity = String(level);
   }
 
   clearInk() {

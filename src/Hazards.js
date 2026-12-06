@@ -8,6 +8,7 @@ const raceS = (k) => RACE.startS + (RACE.finishS - RACE.startS) * k;
 export class Hazards {
   constructor(race) {
     this.race = race;
+    this.slimes = []; // 触手已缩回、紫色残留区尚未消散的水怪
     this.rage = 1; // 河怪狂暴期：动作节奏与触发频率倍增
     // state: idle → warn → rise → hold → throw → cooldown
     const lairS = [];
@@ -58,6 +59,8 @@ export class Hazards {
       this.#monster(monster, dt);
       if (monster.temp) hasTemp = true;
     }
+    this.slimes.length = 0;
+    for (const m of this.monsters) if (m.state === 'cooldown' && m.t < MONSTER.slime) this.slimes.push(m);
     // 毒奶诱饵召出的临时触手用完即收
     if (hasTemp) this.monsters = this.monsters.filter((m) => !m.temp || m.state !== 'idle');
     for (const geyser of this.geysers) this.#geyser(geyser, time, geyser.s >= lo && geyser.s <= hi);
@@ -72,6 +75,15 @@ export class Hazards {
     if (i < 0) i = this.monsters.length;
     this.monsters.splice(i, 0, m);
     this.race.events.push({ type: 'monsterWarn', monster: m });
+  }
+
+  // 鸭子是否正游在紫色残留区里(黏液减速)
+  inSlime(duck) {
+    const R = MONSTER.radiusS * MONSTER.slimeRadius;
+    for (const m of this.slimes) {
+      if (Math.abs(duck.s - m.s) < R && Math.hypot(duck.s - m.s, duck.l - m.l) < R) return true;
+    }
+    return false;
   }
 
   // 镜头附近 [s0, s1] 内的水怪/水柱(按 s 升序)，供渲染层挑选

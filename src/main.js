@@ -1,7 +1,7 @@
 import { gfx } from './gfx.js';
 import * as THREE from 'three';
 import './style.css';
-import { PLAYER, ITEMS, MONSTER, RACE, COURSE, COURSES, DAILY, setCourse, applyUrlOverrides } from './config.js';
+import { PLAYER, SKILLS, ITEMS, MONSTER, RACE, COURSE, COURSES, DAILY, setCourse, applyUrlOverrides } from './config.js';
 import { seedRandom } from './rng.js';
 import { Extras } from './UiExtras.js';
 import { TouchControls } from './Controls.js';
@@ -677,8 +677,9 @@ function handle(event) {
       if (event.player) rig.shake(0.55);
       break;
     case 'shock':
-      effects.shockwave(event.position);
-      rig.shake(0.35);
+      effects.shockwave(event.position, { radius: SKILLS.shock.radius, amount: 70 });
+      rig.shake(0.55);
+      if (event.hits) ui.toast(`💦 震飞 ${event.hits} 只鸭！`);
       break;
     case 'splash':
       effects.splash(event.position, 26);
@@ -695,20 +696,29 @@ function handle(event) {
       if (near(event.duck)) effects.fenceSparks(event.duck, event.side);
       if (event.duck === player) rig.shake(0.3);
       break;
-    case 'ink':
-      if (near(event.from) || event.target === player) effects.inkShot(event.from, event.target);
-      if (event.target === player) {
+    case 'ink': {
+      const hit = event.targets ?? [event.target];
+      if (near(event.from) || hit.includes(player)) {
+        // 释放者脚下先炸开一圈黑墨水花，再向每个中招的对手飞出墨弹
+        effects.shockwave(event.from.position, { radius: 9, color: '#241338', amount: 70 });
+        for (const t of hit) effects.inkShot(event.from, t);
+        rig.shake(event.from === player || hit.includes(player) ? 0.55 : 0.25);
+      }
+      if (hit.includes(player)) {
         setTimeout(() => ui.inkSplat(), 380);
         ui.toast('🦑 被墨汁糊脸啦！');
-      } else if (event.from === player) ui.toast(`🦑 墨汁命中 ${event.target.name}！`);
+      } else if (event.from === player) ui.toast(`🦑 墨汁命中 ${hit.length} 只鸭！`);
+      announce(`🦑 ${event.from.name} 墨汁炸场，糊了 ${hit.length} 只鸭的脸！`, [event.from, ...hit]);
       break;
+    }
     case 'inkMiss':
       if (event.from === player) ui.toast('附近没有目标…');
       break;
     case 'shockwave':
       effects.quake(event.from.position, event.radius);
-      if (near(event.from)) rig.shake(event.from === player ? 0.5 : 0.3);
+      if (near(event.from)) rig.shake(event.from === player ? 0.85 : 0.45);
       if (event.from === player) ui.toast(event.hits ? `🌀 震飞 ${event.hits} 只鸭！` : '🌀 周围没有鸭');
+      if (event.hits) announce(`🌪️ ${event.from.name} 卷飞了 ${event.hits} 只鸭！`, [event.from], event.hits >= 3);
       break;
     case 'bombThrow':
       effects.splash(event.target.position, 18, 1);
@@ -772,14 +782,22 @@ function handle(event) {
       ui.banner('最后 300 米！冲刺！');
       break;
     case 'item':
-      if (event.key === 'nitro' && near(event.duck)) effects.burst(event.duck);
+      if (event.key === 'nitro' && near(event.duck)) {
+        effects.burst(event.duck);
+        effects.shockwave(event.duck.position, { radius: 6, color: '#ffe066', amount: 30 });
+        if (event.duck === player) rig.shake(0.6);
+      }
       if (event.duck.isPlayer) {
         ui.toast(`${ITEMS[event.key].icon} ${ITEMS[event.key].label}！`);
         if (event.key === 'giant') rig.shake(0.4);
       }
       break;
     case 'zap':
-      if (near(event.from)) effects.zap(event.from, event.targets);
+      if (near(event.from)) {
+        effects.zap(event.from, event.targets);
+        for (const t of event.targets) effects.shockwave(t.position, { radius: 4, color: '#fff27a', amount: 14 });
+      }
+      if (event.targets.length >= 2) announce(`🌩️ ${event.from.name} 电麻了 ${event.targets.length} 只鸭！`, [event.from, ...event.targets]);
       if (event.targets.includes(player)) {
         rig.shake(0.5);
         ui.toast('被电麻了！');
@@ -804,6 +822,10 @@ function handle(event) {
       break;
     case 'swapStart':
       effects.swapStart(event.a, event.b);
+      effects.shockwave(event.a.position, { radius: 6, color: '#ffd23f', amount: 24 });
+      effects.shockwave(event.b.position, { radius: 6, color: '#c77dff', amount: 24 });
+      if (event.a === player || event.b === player) rig.shake(0.35);
+      announce(`🔄 ${event.a.name} 与第 ${event.b.rank} 名 ${event.b.name} 互换位置！`, [event.a, event.b], event.b.rank <= 3);
       if (event.a === player || event.b === player) ui.toast(event.a === player ? '🔄 乾坤换位！' : `🔄 ${event.a.name} 盯上你了！`);
       break;
     case 'swapDone':
@@ -933,6 +955,7 @@ function updateOverlay() {
   const p = race.view;
   const racing = mode === 'race';
   updateTags();
+  ui.slime(racing ? Math.min(1, p.slimeK * 1.4) : 0);
   ui.speed(racing ? Math.max((p.boostMul - 1.18) / 0.45, p.kick * 0.9, race.river.floodK * 0.7) : 0);
   if (!racing || !p.drift) {
     ui.driftArc(null);

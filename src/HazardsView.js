@@ -284,7 +284,9 @@ export class HazardsView {
       view.warning.material.uniforms.uAlert.value = 1;
     }
     // 暗影：警示期由小到大渐显，破水后随触手缩回而消散
-    const dread = warning ? smooth(clamp01(m.t / m.warnTime)) : this.#presence(m);
+    // 触手缩回后紫色暗影不立刻消失：按残留区时长慢慢淡去(此期间踩进去会被黏液减速)
+    const linger = m.state === 'cooldown' ? 0.9 * (1 - smooth(clamp01(m.t / MONSTER.slime))) : 0;
+    const dread = warning ? smooth(clamp01(m.t / m.warnTime)) : Math.max(this.#presence(m), linger);
     view.shadow.visible = dread > 0.01;
     if (view.shadow.visible) {
       const grow = 0.45 + 0.55 * dread;

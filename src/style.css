@@ -421,21 +421,32 @@ body[data-nature="1"] .touch-only { display: none !important; }
 /* 墨汁弹 */
 #ink { position: fixed; inset: 0; pointer-events: none; overflow: hidden; z-index: 5; }
 #ink i {
-  position: absolute; left: var(--px); top: var(--py); width: var(--s); height: var(--s); margin: calc(var(--s) / -2) 0 0 calc(var(--s) / -2);
-  border-radius: 46% 54% 52% 48% / 55% 45% 56% 44%; transform: rotate(var(--r)) scale(0);
-  background: radial-gradient(circle at 40% 35%, rgba(34, 28, 46, 0.7), rgba(8, 6, 14, 0.55) 60%, rgba(8, 6, 14, 0));
-  animation: ink var(--d) cubic-bezier(0.2, 0.7, 0.3, 1) forwards; will-change: transform, opacity;
+  position: absolute; left: var(--px); top: var(--py); width: var(--s); height: calc(var(--s) * var(--sq)); margin: calc(var(--s) / -2) 0 0 calc(var(--s) / -2);
+  border-radius: var(--br); transform: rotate(var(--r)) scale(0); opacity: 0;
+  background: radial-gradient(circle at 42% 38%, rgba(30, 24, 42, 0.97), rgba(6, 4, 12, 0.95) 66%, rgba(6, 4, 12, 0.88));
+  animation: ink 3.2s cubic-bezier(0.2, 0.7, 0.3, 1) forwards; will-change: transform, opacity;
+}
+/* 下滴的墨线：随墨团一起慢慢拉长 */
+#ink i.drip::after {
+  content: ""; position: absolute; left: 38%; top: 60%; width: 11%; height: 70%; border-radius: 0 0 60% 60%;
+  background: linear-gradient(rgba(6, 4, 12, 0.95), rgba(6, 4, 12, 0.9)); transform-origin: top; transform: scaleY(0.15);
+  animation: ink-drip 2.6s ease-in forwards;
 }
 @keyframes ink {
-  0% { transform: rotate(var(--r)) scale(0); opacity: 0.95; }
-  9% { transform: rotate(var(--r)) scale(1.12); opacity: 0.95; }
-  16% { transform: rotate(var(--r)) scale(1); }
-  70% { opacity: 0.9; }
-  100% { transform: translateY(var(--drop)) rotate(var(--r)) scaleY(1.25); opacity: 0; }
+  0% { transform: rotate(var(--r)) scale(0.2); opacity: 0; }
+  7% { transform: rotate(var(--r)) scale(1.12); opacity: 1; }
+  12% { transform: rotate(var(--r)) scale(1); opacity: 1; }
+  81% { transform: translateY(calc(var(--drop) * 0.7)) rotate(var(--r)) scaleY(1.1); opacity: 1; }
+  100% { transform: translateY(var(--drop)) rotate(var(--r)) scaleY(1.18); opacity: 0; }
 }
+@keyframes ink-drip { to { transform: scaleY(1.5); } }
+/* 水怪紫色残留区黏液减速提示 */
+#slime { position: fixed; inset: 0; pointer-events: none; opacity: 0; z-index: 4; background: radial-gradient(ellipse at 50% 112%, rgba(150, 70, 255, 0.55), rgba(110, 40, 200, 0.25) 38%, rgba(110, 40, 200, 0) 62%); transition: opacity 0.2s ease-out; }
 
-.auto-btn { flex: none; padding: 3px 8px; border-radius: 10px; font-size: 11px; font-weight: 800; background: #e3eef7; white-space: nowrap; }
-.auto-btn[aria-pressed="true"] { background: var(--yellow); box-shadow: 0 0 0 2px #fff, 0 0 10px #ffd23f; }
+
+.auto-btn { flex: none; padding: 5px 11px; border-radius: 12px; font-size: 12px; font-weight: 900; background: #e3eef7; color: #5a7186; white-space: nowrap; border: 2px solid #c9d9e6; }
+.auto-btn[aria-pressed="true"] { background: linear-gradient(180deg, #ffe066, #ffb300); color: #3a2600; border-color: #fff; box-shadow: 0 0 0 2px #ff9f1a, 0 0 14px #ffd23f; animation: auto-glow 1.2s ease-in-out infinite; }
+@keyframes auto-glow { 50% { box-shadow: 0 0 0 2px #ff9f1a, 0 0 22px #ffe066; } }
 body[data-nature="1"] .manual-only, body[data-nature="1"] #dock, body[data-nature="1"] #stamps { display: none !important; }
 body:not([data-nature="1"]) .nature-only { display: none !important; }
 #spectate { position: absolute; left: 50%; bottom: var(--bottom); transform: translateX(-50%); display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 5px; padding: 6px 8px; width: max-content; max-width: calc(100% - 16px); }
@@ -530,3 +541,5 @@ body.clean-ui #hud, body.clean-ui #director, body.clean-ui #victim, body.clean-u
 .wtag.nemesis { background: linear-gradient(90deg, #f76707, #e03131); }
 @keyframes tag-blink { 50% { background: #ffa8a8; color: #7a0c0c; } }
 body.clean-ui #event-banner, body.clean-ui .wtag { display: none !important; }
+
+body.clean-ui #slime { display: none !important; }

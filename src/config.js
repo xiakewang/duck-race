@@ -223,7 +223,10 @@ export const MONSTER = {
   flightArc: 5.5,
   throwBack: [50, 80], // 向赛道后方甩飞距离(米)
   mass: 3,             // 一次抓到这么多只就触发高光特写 + 横幅
-  cooldown: 3.5        // 攻击后重新亮起红圈的间隔
+  cooldown: 3.5,       // 攻击后重新亮起红圈的间隔
+  slime: 3,            // 触手缩回后，紫色残留区持续多久(秒)
+  slimeSlow: 0.38,     // 残留区内减速比例
+  slimeRadius: 0.75    // 残留区半径 = radiusS × 该系数(与水面紫色暗影同大)
 };
 
 // 间歇冲天水柱
@@ -244,12 +247,12 @@ export const ITEMS = {
   giant: { label: '巨无霸冲撞', icon: '🧪', duration: 4, scale: 2.8, multiplier: 1.4, fling: 1.6 },
   ink: { label: '整蛊墨汁弹', icon: '🦑', rank: 3, splat: 3, blobs: 7 },
   soap: { label: '滑溜大肥皂', icon: '🧼', life: 14, spin: 1.5, face: 1.5, slow: 1.5 },
-  shockwave: { label: '震荡冲击波', icon: '🌀', radius: 11, push: 11, stun: 0.8 },
-  nitro: { label: '超级氮气', icon: '⚡️', duration: 2.8, multiplier: 1.9 },
+  shockwave: { label: '震荡冲击波', icon: '🌀', radius: 16, push: 16, stun: 1.0 },
+  nitro: { label: '超级氮气', icon: '⚡️', duration: 2.8, multiplier: 2.3 },
   zap: { label: '呆萌电击', icon: '🌩️', targets: 3, range: 90, duration: 2 },
   swap: { label: '乾坤换位', icon: '🔄' },
-  bomb: { label: '击鼓传花炸弹', icon: '💣', fuse: 5, range: 45, radius: 7, cool: 0.4, push: 9 },
-  freeze: { label: '冰块冰壶', icon: '🧊', radius: 10, duration: 2.5 },
+  bomb: { label: '击鼓传花炸弹', icon: '💣', fuse: 5, range: 45, radius: 10, cool: 0.4, push: 9 },
+  freeze: { label: '冰块冰壶', icon: '🧊', radius: 13, duration: 2.5 },
   bait: { label: '毒奶诱饵', icon: '🐟', delay: 1 },
   hook: { label: '顺风车抓钩', icon: '🪝', range: 25, pullSelf: 20, pullFoe: 8, time: 0.45 }
 };
@@ -408,7 +411,7 @@ setCourse('standard');
 
 export const SKILLS = {
   turbo: { cooldown: 6, duration: 2.2, multiplier: 1.7 },
-  shock: { cooldown: 8, radius: 4.6, push: 8 }
+  shock: { cooldown: 8, radius: 7, push: 11 }
 };
 
 export const SPIN = { duration: 0.75, immunity: 2.4, faceTime: 1.5 };
