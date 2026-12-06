@@ -143,6 +143,7 @@ export class Race {
         fenceT: 0,
         item: null,
         itemRoll: 0,
+        autoArmed: false,
         itemTimer: 0,
         spinT: 0,
         spinDur: SPIN.duration,
@@ -378,8 +379,18 @@ export class Race {
     // 人机鸭拿到道具后过一会儿随机使用
     if (duck.item) {
       duck.itemRoll = Math.max(0, duck.itemRoll - dt);
-      if ((!duck.isPlayer || this.#auto(duck)) && (duck.itemTimer -= dt) <= 0) this.#useItem(duck);
-    }
+      if (duck.isPlayer) {
+        // 玩家开了自动放技能(或自然/全服赛托管)：轮盘转完后缓冲 0.3~0.5 s 自动释放。
+        // 缓冲在“开启时”重新起算，不依赖拾取时的旧计时器；倒计时(未开赛)与被抓硬直期间不走这段逻辑
+        if (this.#auto(duck)) {
+          if (!duck.autoArmed) {
+            duck.autoArmed = true;
+            duck.itemTimer = 0.3 + random() * 0.2;
+          }
+          if (duck.itemRoll <= 0 && (duck.itemTimer -= dt) <= 0) this.#useItem(duck);
+        } else duck.autoArmed = false;
+      } else if ((duck.itemTimer -= dt) <= 0) this.#useItem(duck);
+    } else duck.autoArmed = false;
   }
 
   // 按名次与到第 1 名的距离决定基础速度系数
@@ -729,7 +740,7 @@ export class Race {
       const target = this.#pickSwapTarget(duck);
       if (!target) {
         // 冷却中或没有合适目标：道具保留，稍后再试
-        duck.itemTimer = 1;
+        duck.itemTimer = duck.isPlayer ? 0.5 : 1;
         if (duck.isPlayer) this.events.push({ type: 'swapBlocked' });
         return null;
       }

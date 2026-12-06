@@ -365,6 +365,7 @@ body.drawer-open #lobby-br { opacity: 0; pointer-events: none; transform: transl
 
 /* 漂移蓄力弧 */
 #drift-arc { position: absolute; left: 0; top: 0; width: 60px; height: 90px; margin: -45px 0 0 -30px; display: none; fill: none; stroke-linecap: round; }
+#drift-arc .tick { stroke: rgba(255, 255, 255, 0.85); stroke-width: 11; }
 #drift-arc .track { stroke: rgba(12, 30, 50, 0.5); stroke-width: 11; }
 #drift-arc .fill { stroke: #ffd23f; stroke-width: 7; stroke-dasharray: 0 100; }
 #drift-arc.full .fill { stroke: #35e0ff; filter: drop-shadow(0 0 5px #35e0ff); }
