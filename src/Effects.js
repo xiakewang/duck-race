@@ -4,7 +4,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { SKILLS, SKINS, DRIFT, SWAP } from './config.js';
 import { getWaveHeight } from './Track.js';
 import { Particles, SHAPE } from './Particles.js';
-import { emitTrail } from './SpecialSkins.js';
+import { emitTrail, trailKeyOf } from './SpecialSkins.js';
 import { HazardsView } from './HazardsView.js';
 
 const DROPS = 480;
@@ -54,6 +54,7 @@ export class Effects {
     });
     this.nextRing = 0;
     this.zaps = [];
+    this.inks = [];
 
     this.streaks = new THREE.InstancedMesh(
       new THREE.BoxGeometry(0.035, 0.035, 1.8),
@@ -190,12 +191,50 @@ export class Effects {
   }
 
   // 技能震波：贴着水面扩散的圆环
-  shockwave(position) {
+  shockwave(position, { radius = SKILLS.shock.radius, color = '#d9fbff', amount = 50 } = {}) {
     const ring = this.rings[this.nextRing++ % RINGS];
     ring.userData.age = 0;
+    ring.userData.radius = radius;
+    ring.material.color.set(color);
     ring.position.set(position.x, 0, position.z);
     ring.visible = true;
-    this.splash(position, 50, 1.4);
+    this.splash(position, amount, 1.4);
+  }
+
+  // 震荡冲击波道具：青紫双环向外扩散 + 青紫火星
+  quake(position, radius) {
+    this.shockwave(position, { radius, color: '#38e6ff', amount: 70 });
+    this.shockwave(position, { radius: radius * 0.72, color: '#a65bff', amount: 20 });
+    for (let i = 0; i < 40; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const v = 4 + Math.random() * 9;
+      this.particles.emit(position.x, position.y + 0.5, position.z, {
+        color: pick(['#38e6ff', '#a65bff', '#e8d5ff']), shape: SHAPE.spark, size: 0.2 + Math.random() * 0.22, life: 0.6,
+        vx: Math.cos(a) * v, vy: 1 + Math.random() * 3, vz: Math.sin(a) * v, gravity: 6
+      });
+    }
+  }
+
+  // 撞护栏的黄白火花：沿护栏朝河心迸出
+  fenceSparks(duck, side) {
+    const sin = Math.sin(duck.heading);
+    const cos = Math.cos(duck.heading);
+    // +l 的世界方向是 (-cos, sin)；火花朝河心(-side)和前进方向喷
+    const ox = cos * side;
+    const oz = -sin * side;
+    for (let i = 0; i < 26; i++) {
+      const v = 3 + Math.random() * 6;
+      this.particles.emit(duck.position.x - cos * side * 0.55 * duck.size, duck.position.y + 0.4 + Math.random() * 0.4, duck.position.z + (sin * side) * 0.55 * duck.size, {
+        color: pick(['#fff3a8', '#ffd23f', '#ff9a2e', '#ffffff']), shape: SHAPE.spark, size: 0.1 + Math.random() * 0.14, life: 0.35 + Math.random() * 0.3,
+        vx: ox * v + sin * duck.vs * 0.7 + rand(2), vy: 1 + Math.random() * 3, vz: oz * v + cos * duck.vs * 0.7 + rand(2), gravity: 9
+      });
+    }
+    this.splash(duck.position, 14, 0.9);
+  }
+
+  // 墨汁弹：一团黑墨从施放者飞向目标
+  inkShot(from, target) {
+    this.inks.push({ from, target, age: 0 });
   }
 
   // 道具箱撞碎的彩色碎片
@@ -236,6 +275,7 @@ export class Effects {
   reset() {
     this.water.length = 0;
     this.zaps.length = 0;
+    this.inks.length = 0;
     this.particles.clear();
     this.beam.count = 0;
     for (const portal of this.portals) {
@@ -272,22 +312,31 @@ export class Effects {
     const side = -duck.drift; // 弯外侧。+l 方向的世界坐标是 (-cos, sin)
     const ox = -cos * side;
     const oz = sin * side;
-    const charged = duck.driftCharge >= DRIFT.charge;
-    for (let i = 0; i < 5; i++) {
+    const stage = duck.driftCharge >= DRIFT.charge2 ? 2 : duck.driftCharge >= DRIFT.charge ? 1 : 0;
+    // 更宽的白色水花：扇面张得更开、数量翻倍
+    for (let i = 0; i < 5 * DRIFT.spray; i++) {
       const fan = Math.random();
-      const speed = 2.5 + Math.random() * 3.5;
-      const dx = ox * (0.35 + fan) - sin * (1.1 - fan * 0.6);
-      const dz = oz * (0.35 + fan) - cos * (1.1 - fan * 0.6);
+      const speed = 2.5 + Math.random() * 4.5;
+      const dx = ox * (0.2 + fan * 1.5) - sin * (1.1 - fan * 0.8);
+      const dz = oz * (0.2 + fan * 1.5) - cos * (1.1 - fan * 0.8);
       this.#drop(
         duck.position.x - sin * 0.7, duck.waterY + 0.12, duck.position.z - cos * 0.7,
         dx * speed + sin * duck.vs * 0.55, 1.6 + Math.random() * 3.4, dz * speed + cos * duck.vs * 0.55,
         0.07 + Math.random() * 0.14, 0.3 + Math.random() * 0.35
       );
     }
-    if (charged) {
-      this.particles.emit(duck.position.x - sin * 0.8 + ox * 0.4, duck.position.y + 0.25, duck.position.z - cos * 0.8 + oz * 0.4, {
-        color: pick(['#35d8ff', '#6a8bff']), shape: SHAPE.star, size: 0.34, life: 0.3, vy: 1, vx: sin * duck.vs * 0.6, vz: cos * duck.vs * 0.6, spin: 6
+    // 第一段(0.8 s)：鸭尾蓝色火花；第二段(1.6 s)：橙红火焰
+    const tail = { x: duck.position.x - sin * 0.95 * duck.size, z: duck.position.z - cos * 0.95 * duck.size };
+    if (stage === 1) {
+      this.particles.emit(tail.x + rand(0.5), duck.position.y + 0.3 + Math.random() * 0.25, tail.z + rand(0.5), {
+        color: pick(['#35d8ff', '#6a8bff', '#dff8ff']), shape: pick([SHAPE.star, SHAPE.spark]), size: 0.3, life: 0.32, vy: 1.2, vx: sin * duck.vs * 0.6 + ox * 1.5, vz: cos * duck.vs * 0.6 + oz * 1.5, spin: 6
       });
+    } else if (stage === 2) {
+      for (let k = 0; k < 2; k++) {
+        this.particles.emit(tail.x + rand(0.5), duck.position.y + 0.25 + Math.random() * 0.3, tail.z + rand(0.5), {
+          color: pick(['#ff3d1f', '#ff7a1f', '#ffc23a']), shape: pick([SHAPE.glow, SHAPE.spark]), size: 0.46 + Math.random() * 0.3, life: 0.34, vy: 1.8, vx: sin * duck.vs * 0.5 + ox * 2, vz: cos * duck.vs * 0.5 + oz * 2, grow: 0.6
+        });
+      }
     }
   }
 
@@ -310,6 +359,29 @@ export class Effects {
       this.particles.emit(a.position.x + dx * k, a.position.y + 1.2, a.position.z + dz * k, {
         color: '#ff4f93', shape: SHAPE.heart, size: 0.22, life: 0.8, vy: 1.2, vx: Math.sin(a.heading) * a.vs * 0.8, vz: Math.cos(a.heading) * a.vs * 0.8
       });
+    }
+  }
+
+  #inkShots(dt) {
+    for (let i = this.inks.length - 1; i >= 0; i--) {
+      const shot = this.inks[i];
+      shot.age += dt;
+      const u = Math.min(1, shot.age / 0.4);
+      const a = shot.from.position;
+      const b = shot.target.position;
+      const x = a.x + (b.x - a.x) * u;
+      const z = a.z + (b.z - a.z) * u;
+      const y = a.y + 1.2 + (b.y + 1 - a.y - 1.2) * u + Math.sin(u * Math.PI) * 2.2;
+      for (let k = 0; k < 3; k++) this.particles.draw(x + rand(0.3), y + rand(0.3), z + rand(0.3), k ? '#241a3a' : '#0b0712', 0.55 - k * 0.12, SHAPE.glow, 0.95);
+      if (u >= 1) {
+        this.inks.splice(i, 1);
+        this.splash(b, 30, 1);
+        for (let k = 0; k < 24; k++) {
+          const ang = Math.random() * Math.PI * 2;
+          const v = 2 + Math.random() * 4;
+          this.particles.emit(b.x, b.y + 1, b.z, { color: pick(['#0b0712', '#241a3a', '#3a2a5a']), size: 0.3 + Math.random() * 0.3, life: 0.7, vx: Math.cos(ang) * v, vy: 1 + Math.random() * 3, vz: Math.sin(ang) * v, gravity: 6, alpha: 0.9 });
+        }
+      }
     }
   }
 
@@ -356,7 +428,7 @@ export class Effects {
     while (this.clock > 1 / 60) {
       this.clock -= 1 / 60;
       for (const duck of race.ducks) {
-        if (Math.abs(duck.s - race.player.s) > 45) continue;
+        if (Math.abs(duck.s - race.view.s) > 45) continue;
         if (duck.nitro > 0) this.#jet(duck, '#2a9dff');
         else if (duck.boost > 0) this.#jet(duck, '#35b8ff');
         else if (duck.turbo > 0) this.#jet(duck);
@@ -368,10 +440,11 @@ export class Effects {
     const { player, partner } = race;
     for (const duck of [player, partner]) {
       if (!duck || (menu && duck !== player)) continue;
-      if (SKINS[duck.skin].special) emitTrail(this.particles, duck, duck.skin, dt, time);
+      if (SKINS[duck.skin].special) emitTrail(this.particles, duck, trailKeyOf(duck), dt, time);
     }
     if (race.linked && !menu) this.#link(player, partner, time);
     this.#lightning(dt);
+    this.#inkShots(dt);
     this.#swapFx(dt, time, race);
     this.hazards.update(dt, time, race, this.particles, player.s);
     for (const centre of this.hazards.takeBursts()) {
@@ -424,7 +497,7 @@ export class Effects {
         ring.visible = false;
         continue;
       }
-      const radius = 0.8 + (SKILLS.shock.radius + 0.8) * (1 - (1 - age) ** 2);
+      const radius = 0.8 + ((ring.userData.radius ?? SKILLS.shock.radius) + 0.8) * (1 - (1 - age) ** 2);
       const attr = ring.geometry.attributes.position;
       const { base } = ring.userData;
       for (let i = 0; i < attr.count; i++) {

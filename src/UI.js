@@ -1,5 +1,5 @@
 // DOM 界面层
-import { SKINS, SKIN_GROUPS, FINISHES, ACCESSORIES, MODEL_OPTIONS, ITEMS, PLAYER, SKILLS, RACE, DRIFT } from './config.js';
+import { SKINS, SKIN_GROUPS, FINISHES, ACCESSORIES, MODEL_OPTIONS, ITEMS, PLAYER, SKILLS, RACE, DRIFT, COURSES, COURSE } from './config.js';
 import { Scroller } from './Scroller.js';
 
 const $ = (id) => document.getElementById(id);
@@ -8,7 +8,7 @@ const STAMPS_OWNED = 5; // 占位数据
 const pickKeys = (dictionary, keys) => Object.fromEntries(keys.map((k) => [k, dictionary[k]]));
 
 export class UI {
-  constructor({ onStart, onRestart, onTurbo, onShock, onItem, onDrift, onLookChange, onName }) {
+  constructor({ onStart, onRestart, onTurbo, onShock, onItem, onDrift, onLookChange, onName, onCourse }) {
     this.rows = Array.from({ length: 4 }, (_, i) => {
       const li = document.createElement('li');
       li.innerHTML = `<b>${i + 1}</b><span></span>`;
@@ -25,7 +25,7 @@ export class UI {
     $('stamp-count').textContent = `(${STAMPS_OWNED}/${STAMP_COLORS.length})`;
     $('stamps').addEventListener('click', () => this.toast('7色集邮即将开放'));
 
-    this.#buildMenu(onLookChange, onName);
+    this.#buildMenu(onLookChange, onName, onCourse);
     $('start-btn').addEventListener('click', onStart);
     $('again-btn').addEventListener('click', onRestart);
 
@@ -82,7 +82,7 @@ export class UI {
     button.addEventListener('lostpointercapture', end);
   }
 
-  #buildMenu(onChange, onName) {
+  #buildMenu(onChange, onName, onCourse) {
     const groups = [];
     const scrollers = [];
     // picked(key) 判断是否选中；pick(key) 修改 PLAYER
@@ -120,6 +120,12 @@ export class UI {
     const skinRow = (id, keys) => row(id, pickKeys(SKINS, keys), (k) => PLAYER.skin === k, (k) => (PLAYER.skin = k));
 
     row('model-picker', MODEL_OPTIONS, (k) => PLAYER.model === k, (k) => (PLAYER.model = k));
+    // 赛程：短途 / 标准(默认) / 马拉松，切换后重新生成赛道与机关分布
+    const courses = Object.fromEntries(Object.entries(COURSES).filter(([, c]) => !c.hidden).map(([k, c]) => [k, { label: `${c.label} ${c.length} m` }]));
+    row('course-picker', courses, (k) => COURSE.key === k, (k) => {
+      if (COURSE.key === k) return;
+      onCourse(k);
+    });
     skinRow('special-picker', SKIN_GROUPS.special);
     skinRow('couple-picker', SKIN_GROUPS.couple);
     row('finish-picker', FINISHES, (k) => PLAYER.finish === k, (k) => {
@@ -174,10 +180,11 @@ export class UI {
     });
     const p = race.player;
     $('my-rank').textContent = p.finishRank || race.rankOf(p);
-    const progress = Math.min(1, Math.max(0, (p.s - RACE.startS) / (RACE.finishS - RACE.startS)));
+    const v = race.view;
+    const progress = Math.min(1, Math.max(0, (v.s - RACE.startS) / (RACE.finishS - RACE.startS)));
     $('progress-fill').style.width = `${progress * 100}%`;
     $('progress-duck').style.left = `${progress * 100}%`;
-    $('distance').textContent = `${Math.max(0, Math.ceil(RACE.finishS - p.s))} m`;
+    $('distance').textContent = `${Math.max(0, Math.ceil(RACE.finishS - v.s))} m`;
 
     for (const key of ['turbo', 'shock']) {
       const button = this.skillButtons[key];
@@ -189,6 +196,19 @@ export class UI {
     }
     if (!this.roulette) this.#showItem(p.item);
     $('drift-btn').disabled = Boolean(p.finishRank);
+    this.#updateCast();
+  }
+
+  // 移动端单键：优先放手里的道具，其次涡轮冲刺，最后震波
+  castKey() {
+    return ['item', 'turbo', 'shock'].find((key) => !this.skillButtons[key].disabled) ?? null;
+  }
+
+  #updateCast() {
+    const key = this.castKey();
+    const icon = { item: this.item ? ITEMS[this.item].icon : '🎁', turbo: '🚀', shock: '💦' }[key ?? 'turbo'];
+    if (this.castIcon !== icon) $('cast-icon').textContent = this.castIcon = icon;
+    $('cast-btn').disabled = !key;
   }
 
   #showItem(key) {
@@ -243,11 +263,41 @@ export class UI {
       this.arc.style.display = 'none';
       return;
     }
-    const ratio = Math.min(1, state.charge / DRIFT.charge);
+    const ratio = Math.min(1, state.charge / DRIFT.charge2);
     this.arc.style.display = 'block';
     this.arc.style.transform = `translate(${state.x}px, ${state.y}px) scaleX(${state.side})`;
     this.arcFill.style.strokeDasharray = `${ratio * 100} 100`;
-    this.arc.classList.toggle('full', ratio >= 1);
+    this.arc.classList.toggle('full', state.charge >= DRIFT.charge);
+    this.arc.classList.toggle('max', state.charge >= DRIFT.charge2);
+  }
+
+  // 冲刺提示横幅
+  banner(text) {
+    const el = $('banner');
+    el.textContent = text;
+    el.classList.remove('show');
+    void el.offsetWidth;
+    el.classList.add('show');
+  }
+
+  // 墨汁弹命中玩家：几团半透明黑墨在屏幕中央炸开，慢慢往下流，约 3 秒散去
+  inkSplat() {
+    const layer = $('ink');
+    layer.replaceChildren();
+    const total = ITEMS.ink.splat;
+    for (let i = 0; i < ITEMS.ink.blobs; i++) {
+      const blob = document.createElement('i');
+      const size = 150 + Math.random() * 190;
+      blob.style.cssText = `--s:${size}px;--x:${(Math.random() - 0.5) * 46}vw;--y:${(Math.random() - 0.5) * 34}vh;--d:${(0.7 + Math.random() * 0.45) * total}s;--r:${Math.random() * 60 - 30}deg;--drop:${14 + Math.random() * 18}vh;animation-delay:${Math.random() * 0.18}s`;
+      layer.appendChild(blob);
+    }
+    clearTimeout(this.inkTimer);
+    this.inkTimer = setTimeout(() => layer.replaceChildren(), (total + 1.2) * 1000);
+  }
+
+  clearInk() {
+    clearTimeout(this.inkTimer);
+    $('ink').replaceChildren();
   }
 
   // 换位瞬间的紫金闪屏
@@ -274,13 +324,44 @@ export class UI {
     if (text) el.classList.add('pop');
   }
 
-  showResult(rank, seconds) {
+  // board: [{ rank, name, me }]，awards: 文案数组(仅每日赛)
+  showResult(rank, seconds, board = null, awards = []) {
     $('result-rank').textContent = `第 ${rank} 名`;
     $('result-time').textContent = `用时 ${seconds.toFixed(1)} 秒 · 共 ${RACE.duckCount} 只鸭`;
+    const boardEl = $('board');
+    boardEl.hidden = !board;
+    if (board) {
+      const ol = document.createElement('ol');
+      for (const row of board) {
+        const li = document.createElement('li');
+        li.className = row.me ? 'me' : '';
+        const b = document.createElement('b');
+        b.textContent = row.rank;
+        const name = document.createElement('span');
+        name.textContent = row.name;
+        li.append(b, name);
+        ol.append(li);
+      }
+      const title = document.createElement('h2');
+      title.textContent = '今日全球漂流排行榜';
+      boardEl.replaceChildren(title, ol);
+    }
+    const awardEl = $('awards');
+    awardEl.hidden = !awards.length;
+    awardEl.textContent = awards.join(' · ');
     $('result').hidden = false;
   }
 
   hideResult() {
     $('result').hidden = true;
+  }
+
+  // 顶部大冤种播报
+  victim(text) {
+    const el = $('victim');
+    el.textContent = text;
+    el.classList.remove('show');
+    void el.offsetWidth;
+    el.classList.add('show');
   }
 }

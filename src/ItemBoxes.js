@@ -3,7 +3,8 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { getWaveHeight } from './Track.js';
 
-const CAPACITY = 64;
+const CAPACITY = 72;
+const POP = 0.5; // 刷新前的弹出时长
 
 function questionTexture() {
   const c = document.createElement('canvas');
@@ -49,10 +50,11 @@ export class ItemBoxes {
     const { dummy, color, mesh } = this;
     let n = 0;
     boxes.forEach((box, i) => {
-      if (n >= CAPACITY || box.s < focusS - 20 || box.s > focusS + 110 || box.respawn > 0.35) return;
+      if (n >= CAPACITY || box.s < focusS - 20 || box.s > focusS + 110 || box.respawn > POP) return;
       const { x, z } = box.position;
-      // 刷新前 0.35 秒从无到有弹出
-      const k = box.respawn > 0 ? 1 - box.respawn / 0.35 : 1;
+      // 刷新前 0.5 秒弹性弹出(过冲回弹)
+      const u = box.respawn > 0 ? 1 - box.respawn / POP : 1;
+      const k = u >= 1 ? 1 : 1 + 2.70158 * (u - 1) ** 3 + 1.70158 * (u - 1) ** 2;
       dummy.position.set(x, getWaveHeight(x, z, time) + 0.78 + Math.sin(time * 3 + i) * 0.12, z);
       dummy.rotation.set(Math.sin(time * 1.7 + i) * 0.3, time * 1.8 + i, Math.cos(time * 1.3 + i) * 0.25);
       dummy.scale.setScalar(k);

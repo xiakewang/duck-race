@@ -1,4 +1,6 @@
 // 鸭子工厂：环境光 / 身体质感(伪果冻·搪胶·极光·哑光·特别限定) / 五官材质 / 气泡 / 配饰
+import { syncDiy } from './skins/diy.js';
+import { DIY } from './Diy.js';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -7,6 +9,7 @@ import { MODEL_KEYS, paint, taperedTube } from './DuckModels.js';
 import { createSpecialMaterial, createSpecialParts } from './SpecialSkins.js';
 import { headRing } from './AnimeSkins.js';
 import { injectShader } from './Shaders.js';
+import { createBeakMaterial } from './skins/kit.js';
 import { porcelainTexture, toonGradient, createSkyEnvironment } from './Textures.js';
 
 /* ---------------------------------------------------------------- 环境光 */
@@ -717,6 +720,7 @@ export class DuckFactory {
     }
     // 五官材质与皮肤无关
     this.beakMaterial = new THREE.MeshStandardMaterial({ color: '#ff7a00', roughness: 0.88, envMapIntensity: 0.35 });
+    this.specialBeaks = new Map(); // 限定皮肤的专属鸭嘴，懒创建
     this.blackEyeMaterial = new THREE.MeshPhysicalMaterial({ color: '#111111', roughness: 0.1, clearcoat: 1, clearcoatRoughness: 0.03 });
     this.whiteEyeMaterial = new THREE.MeshPhysicalMaterial({
       color: '#ffffff', roughness: 0.12, clearcoat: 1, emissive: '#ffffff', emissiveIntensity: 0.12
@@ -757,14 +761,23 @@ export class DuckFactory {
     this.bubbleGeometry = createBubbles();
   }
 
-  heroBody(skinKey, finish) {
-    const id = `${skinKey}|${finish}`;
+  // 限定皮肤可用 beakMaterial 指定专属鸭嘴，其余沿用亮橘色
+  beak(skinKey) {
+    const spec = SKINS[skinKey].beakMaterial;
+    if (!spec) return this.beakMaterial;
+    let material = this.specialBeaks.get(skinKey);
+    if (!material) this.specialBeaks.set(skinKey, (material = createBeakMaterial(spec)));
+    return material;
+  }
+
+  heroBody(skinKey, finish, modelKey = MODEL_KEYS[0]) {
     const special = SKINS[skinKey].special;
-    const cacheKey = special ? skinKey : id;
+    // 特别皮肤的衣领高度随造型变化，材质按造型缓存(贴图仍按皮肤名共用)
+    const cacheKey = special ? `${skinKey}|${modelKey}` : `${skinKey}|${finish}`;
     let material = this.heroBodies.get(cacheKey);
     if (!material) {
       const skin = SKINS[skinKey];
-      if (special) material = createSpecialMaterial(skinKey, this.time);
+      if (special) material = createSpecialMaterial(skinKey, this.time, this.models[modelKey]);
       else if (STYLE_FINISHES.includes(finish)) material = createStyleMaterial(finish, this.assets, styleColor(skin, finish), { hero: true, time: this.time });
       else material = heroMaterial(skin, finish);
       this.heroBodies.set(cacheKey, material);
@@ -813,7 +826,9 @@ export class DuckFactory {
       mesh.visible = Boolean(geometries[key]);
       if (geometries[key]) mesh.geometry = geometries[key];
     }
-    parts.body.material = this.heroBody(skinKey, finish);
+    if (skinKey === 'diy') syncDiy(this);
+    parts.body.material = this.heroBody(skinKey, finish, modelKey);
+    parts.beak.material = this.beak(skinKey);
     parts.eye.material = this.eyeMaterial(modelKey);
     parts.lid.material = this.lidMaterials[skinKey];
     const skin = SKINS[skinKey];
@@ -841,7 +856,16 @@ export class DuckFactory {
   // 专属挂件按 皮肤+造型 懒创建，挂在各自的高模鸭上
   #applySpecial(group, modelKey, skinKey) {
     const data = group.userData;
-    const id = skinKey && `${skinKey}|${modelKey}`;
+    const id = skinKey && (skinKey === 'diy' ? `diy|${modelKey}|${DIY.version}` : `${skinKey}|${modelKey}`);
+    // DIY 配置变了：旧挂件整套丢掉重建
+    if (skinKey === 'diy') {
+      for (const [key, old] of data.specials) {
+        if (key.startsWith('diy|') && key !== id) {
+          group.remove(old.root);
+          data.specials.delete(key);
+        }
+      }
+    }
     let parts = id ? data.specials.get(id) : null;
     if (id && !parts) {
       parts = createSpecialParts(skinKey, this.models[modelKey], this.accessories[modelKey].hero);

@@ -1,8 +1,8 @@
-// 通用发光粒子：一次绘制，形状在片元着色器里画(光点/星芒/爱心/金币/气泡/火花/叶子/浪花)
+// 通用发光粒子：一次绘制，形状在片元着色器里画(光点/星芒/爱心/金币/气泡/火花/叶子/浪花/羽毛/方块/飞影/莲花/祥云)
 import * as THREE from 'three';
 
 const MAX = 1400;
-export const SHAPE = { glow: 0, star: 1, heart: 2, coin: 3, bubble: 4, spark: 5, leaf: 6, wave: 7 };
+export const SHAPE = { glow: 0, star: 1, heart: 2, coin: 3, bubble: 4, spark: 5, leaf: 6, wave: 7, feather: 8, square: 9, bat: 10, lotus: 11, cloud: 12 };
 
 export class Particles {
   constructor(scene) {
@@ -85,6 +85,42 @@ export class Particles {
             a = (1.0 - smoothstep(0.86, 0.94, outer)) * smoothstep(0.62, 0.7, inner);
             color = mix(color, vec3(1.0), smoothstep(0.62, 0.8, outer));
             color = mix(color, vec3(1.0), (1.0 - smoothstep(0.7, 0.86, inner)) * 0.9);
+          } else if (shape == 8) {
+            // 羽毛：细长叶形 + 亮羽轴 + 斜向缺口
+            vec2 q = mat2(c, -s, s, c) * p;
+            float d = abs(q.y - 0.12 * q.x * q.x) - 0.34 * (1.0 - q.x * q.x);
+            a = (1.0 - smoothstep(-0.04, 0.04, d)) * step(abs(q.x), 0.98);
+            a *= 1.0 - 0.7 * step(0.82, fract((q.x - abs(q.y) * 0.8) * 3.4)) * step(0.05, abs(q.y));
+            color = mix(color, vec3(1.0), 1.0 - smoothstep(0.02, 0.07, abs(q.y - 0.12 * q.x * q.x)));
+          } else if (shape == 9) {
+            vec2 q = abs(mat2(c, -s, s, c) * p);
+            a = 1.0 - smoothstep(0.6, 0.68, max(q.x, q.y));
+            color = mix(color, vec3(1.0), (1.0 - smoothstep(0.15, 0.35, max(q.x, q.y))) * 0.5);
+          } else if (shape == 10) {
+            // 飞影剪影：两片带扇贝下缘的翅膀
+            vec2 q = vec2(abs(p.x), p.y);
+            float top = 0.18 + 0.34 * sin(q.x * 2.6) - 0.2 * q.x * q.x;
+            float bottom = -0.28 + 0.3 * q.x + 0.14 * abs(sin(q.x * 9.4));
+            float wing = step(bottom, q.y) * step(q.y, top) * step(q.x, 0.95);
+            float body = 1.0 - smoothstep(0.17, 0.21, length(vec2(p.x * 1.5, p.y)));
+            a = max(wing, body);
+          } else if (shape == 11) {
+            // 莲花：五瓣向上
+            vec2 q = p + vec2(0.0, 0.35);
+            float angle = atan(q.x, q.y);
+            float petals = 0.45 + 0.55 * pow(abs(cos(angle * 2.6)), 0.6);
+            float d = length(q) / petals;
+            a = (1.0 - smoothstep(0.92, 1.0, d)) * step(abs(angle), 1.75);
+            color = mix(vec3(1.0), color, smoothstep(0.1, 0.75, d));
+          } else if (shape == 12) {
+            // 祥云：几团圆 + 拖尾，内勾亮卷纹
+            float d = min(min(length(p - vec2(0.05, 0.12)) - 0.42, length(p - vec2(0.48, -0.08)) - 0.3), length(p - vec2(-0.34, -0.06)) - 0.3);
+            float tail = max(abs(p.y + 0.26 - 0.12 * p.x) - 0.09 * (p.x + 1.0), max(-p.x - 0.96, p.x));
+            d = min(d, tail);
+            a = 1.0 - smoothstep(-0.03, 0.03, d);
+            vec2 w = p - vec2(0.05, 0.12);
+            float swirl = smoothstep(0.6, 0.9, sin(length(w) * 22.0 - atan(w.y, w.x)));
+            color = mix(color, vec3(1.0), swirl * step(length(w), 0.36) * 0.7);
           } else {
             a = 1.0 - smoothstep(0.35, 0.9, r);
           }

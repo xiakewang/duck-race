@@ -90,7 +90,8 @@ export class CameraRig {
     }
 
     // 冲刺时 FOV 略微拉大
-    const wanted = mode === 'race' ? Math.min(1, Math.max(0, (player.boostMul - 1) / 0.7)) * 12 : 0;
+    // 漂移喷射瞬间(kick)额外再拉开一截视野
+    const wanted = mode === 'race' ? Math.min(1, Math.max(0, (player.boostMul - 1) / 0.7)) * 12 + player.kick * 9 : 0;
     this.boost = snap ? 0 : damp(this.boost, wanted, 5, dt);
     const fov = this.baseFov + this.boost;
     if (Math.abs(this.camera.fov - fov) > 0.01) {

@@ -1,0 +1,42 @@
+// 极简音效(WebAudio 合成，无需资源文件)：滑稽的“滑哨 + 木鱼”用于大冤种播报
+let ctx = null;
+
+function audio() {
+  try {
+    ctx ??= new (window.AudioContext || window.webkitAudioContext)();
+    if (ctx.state === 'suspended') ctx.resume();
+    return ctx;
+  } catch {
+    return null;
+  }
+}
+
+function tone(c, { type = 'sine', from, to, start, length, gain = 0.18 }) {
+  const osc = c.createOscillator();
+  const amp = c.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(from, start);
+  osc.frequency.exponentialRampToValueAtTime(Math.max(30, to), start + length);
+  amp.gain.setValueAtTime(0, start);
+  amp.gain.linearRampToValueAtTime(gain, start + 0.02);
+  amp.gain.exponentialRampToValueAtTime(0.001, start + length);
+  osc.connect(amp).connect(c.destination);
+  osc.start(start);
+  osc.stop(start + length + 0.05);
+}
+
+// 从高到低的滑哨，收尾两声“咚咚”
+export function sadTrombone() {
+  const c = audio();
+  if (!c) return;
+  const t = c.currentTime;
+  tone(c, { type: 'triangle', from: 1400, to: 180, start: t, length: 0.9 });
+  tone(c, { type: 'square', from: 220, to: 200, start: t + 0.95, length: 0.18, gain: 0.1 });
+  tone(c, { type: 'square', from: 160, to: 140, start: t + 1.15, length: 0.3, gain: 0.1 });
+}
+
+export function ding() {
+  const c = audio();
+  if (!c) return;
+  tone(c, { type: 'sine', from: 880, to: 1320, start: c.currentTime, length: 0.25, gain: 0.12 });
+}

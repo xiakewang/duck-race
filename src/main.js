@@ -1,6 +1,12 @@
 import * as THREE from 'three';
 import './style.css';
-import { PLAYER, ITEMS, MONSTER, applyUrlOverrides } from './config.js';
+import { PLAYER, ITEMS, MONSTER, RACE, COURSE, DAILY, setCourse, applyUrlOverrides } from './config.js';
+import { seedRandom } from './rng.js';
+import { Extras } from './UiExtras.js';
+import { TouchControls } from './Controls.js';
+import { dailyStatus, register, loadEntries, awardFor, cloudEnabled } from './Daily.js';
+import { REWARDS } from './Diy.js';
+import { sadTrombone, ding } from './sfx.js';
 import { QUIPS } from './names.js';
 import { ItemBoxes } from './ItemBoxes.js';
 import { Track } from './Track.js';
@@ -61,10 +67,19 @@ const rig = new CameraRig(track, river.arches);
 let mode = 'menu'; // menu → countdown → race → finished
 let countdown = 0;
 let countdownLabel = '';
+let speed = 1; // 观赛倍速(仅自动场)
+let spectate = 'mine'; // mine | first | pick
+let finishWait = 0; // 自动场里玩家冲线后等几秒再弹结算
+let savedCourse = null; // 进入每日赛前的赛程，退出时还原
+const auto = () => race.nature || Boolean(race.daily);
 
 /* ---------------- 漂移输入：Shift 或屏幕漂移键；方向来自方向键或滑动 ---------------- */
 
 const touchDrift = { held: false, swipe: 0 };
+// 移动端体感控制器(桌面默认关闭；?touch=1 可在桌面强制开启做调试)
+const forceTouch = new URLSearchParams(location.search).get('touch') === '1';
+const touchOn = isTouch || forceTouch;
+if (touchOn) document.body.classList.add('touch');
 let shiftHeld = false;
 let drag = null; // { id, x, from, start }
 
@@ -78,14 +93,22 @@ const ui = new UI({
   onStart() {
     if (mode !== 'menu') return;
     document.activeElement?.blur();
-    mode = 'countdown';
-    countdown = 3;
-    countdownLabel = '';
-    ui.setMode(mode);
+    // iOS 的体感授权必须在点击手势里发起
+    if (touchOn && controls.mode === 'gyro' && !controls.listening) controls.enableGyro();
+    beginCountdown();
   },
   onRestart() {
+    ui.clearInk();
+    const wasDaily = Boolean(race.daily);
+    if (wasDaily) leaveDaily();
     race.reset();
-    river.buildZones();
+    if (wasDaily) river.rebuild();
+    else river.buildZones();
+    race.setupPartner();
+    ducks.relabel(race.ducks[1]);
+    resetSpectate();
+    finishWait = 0;
+    extras.setNature(race.nature);
     ducks.reset(race.ducks);
     effects.reset();
     ui.clearRoll();
@@ -96,14 +119,15 @@ const ui = new UI({
     rig.update(race.player, mode, time, 0, true);
   },
   onTurbo() {
-    if (race.useTurbo()) ui.toast('涡轮冲刺！');
+    if (!auto() && race.useTurbo()) ui.toast('涡轮冲刺！');
   },
   onShock() {
+    if (auto()) return;
     const hits = race.useShock();
     if (hits >= 0) ui.toast(hits ? `震开 ${hits} 只鸭！` : '周围没有鸭');
   },
   onItem() {
-    race.usePlayerItem();
+    if (!auto()) race.usePlayerItem();
   },
   onDrift(held, swipe) {
     touchDrift.held = held;
@@ -121,6 +145,21 @@ const ui = new UI({
     ducks.relabel(race.ducks[1]);
     effects.reset();
   },
+  onCourse(key) {
+    // 换赛程：重建中心线 → 重新生成机关/道具箱 → 重建河道网格
+    setCourse(key);
+    track.rebuild();
+    race.reset();
+    river.rebuild();
+    ducks.reset(race.ducks);
+    effects.reset();
+    ui.clearRoll();
+    ui.clearInk();
+    ui.update(race);
+    rig.update(race.player, mode, time, 0, true);
+    race.setupPartner();
+    ducks.relabel(race.ducks[1]);
+  },
   onName(value) {
     PLAYER.name = value.trim() || '我';
     race.player.name = PLAYER.name;
@@ -133,6 +172,26 @@ const ui = new UI({
   }
 });
 
+const controls = new TouchControls({
+  race,
+  isTouch: touchOn,
+  toast: (text) => ui.toast(text),
+  onModeChange(m) {
+    const button = document.getElementById('ctl-mode');
+    button.dataset.mode = m;
+    button.textContent = m === 'gyro' ? '体感' : '滑屏';
+  }
+});
+document.getElementById('ctl-mode').dataset.mode = 'gyro';
+document.getElementById('ctl-mode').addEventListener('click', async () => {
+  const ok = await controls.toggle();
+  if (ok) ui.toast(controls.mode === 'gyro' ? '体感转向：左右倾斜手机' : '滑屏转向：按住左/右半屏');
+});
+document.getElementById('cast-btn').addEventListener('click', () => {
+  const key = ui.castKey();
+  if (key) ui.press(key);
+});
+
 /* ---------------- 操控：键盘 ---------------- */
 
 const held = new Set();
@@ -142,7 +201,7 @@ const updateAxis = () => {
   race.input.axis = Math.sign([...held].reduce((sum, code) => sum + STEER_KEYS[code], 0));
 };
 addEventListener('keydown', (e) => {
-  if (e.target instanceof HTMLInputElement) return; // 正在输入昵称
+  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) return; // 正在输入
   if (e.code.startsWith('Shift')) {
     shiftHeld = true;
     updateDrift();
@@ -172,17 +231,30 @@ const pointer = new THREE.Vector2();
 const hitSphere = new THREE.Sphere(new THREE.Vector3(), 0.85);
 const canvas = renderer.domElement;
 canvas.addEventListener('pointerdown', (e) => {
+  if (auto() && spectate === 'pick' && mode !== 'menu') {
+    // 点击切换观赛对象：点到哪只鸭看哪只，点空地则切到下一名
+    const hit = pickDuckAt(e.clientX, e.clientY);
+    const order = race.ranking;
+    race.focus = hit ?? order[(order.indexOf(race.view) + 1) % order.length];
+    return;
+  }
   pointer.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
   raycaster.setFromCamera(pointer, rig.camera);
   for (const duck of race.ducks) {
     hitSphere.center.copy(duck.position).y += 0.8;
     if (raycaster.ray.intersectsSphere(hitSphere)) duck.spring.trigger(3.2);
   }
+  // 触屏：体感模式下屏幕不管转向；滑屏模式按住左/右半屏转向
+  if (touchOn && (e.pointerType !== 'mouse' || forceTouch)) {
+    if (controls.pointerDown(e)) canvas.setPointerCapture(e.pointerId);
+    return;
+  }
   if (drag) return;
   drag = { id: e.pointerId, x: e.clientX, from: race.player.l, start: e.clientX, now: e.clientX };
   canvas.setPointerCapture(e.pointerId);
 });
 canvas.addEventListener('pointermove', (e) => {
+  controls.pointerMove(e);
   if (!drag || e.pointerId !== drag.id) return;
   drag.now = e.clientX;
   if (race.input.drift) {
@@ -207,8 +279,8 @@ const endDrag = (e) => {
   race.input.target = null;
   updateDrift();
 };
-canvas.addEventListener('pointerup', endDrag);
-canvas.addEventListener('pointercancel', endDrag);
+canvas.addEventListener('pointerup', (e) => (controls.pointerUp(e), endDrag(e)));
+canvas.addEventListener('pointercancel', (e) => (controls.pointerUp(e), endDrag(e)));
 addEventListener('blur', () => {
   held.clear();
   updateAxis();
@@ -247,9 +319,139 @@ function adaptResolution(now) {
 
 const pickOne = (list) => list[Math.floor(Math.random() * list.length)];
 
+/* ---------------- 纯自然 / 每日全服赛 / 观赛 ---------------- */
+
+function beginCountdown() {
+  controls.calibrate();
+  mode = 'countdown';
+  countdown = 3;
+  countdownLabel = '';
+  ui.setMode(mode);
+}
+
+// 重建整场比赛(换模式、批量起名后用)，不改赛程
+function rebuildRace() {
+  race.reset();
+  river.buildZones();
+  ducks.reset(race.ducks);
+  effects.reset();
+  ui.clearRoll();
+  race.setupPartner();
+  ducks.relabel(race.ducks[1]);
+  rig.update(race.view, mode, time, 0, true);
+}
+
+function resetSpectate() {
+  spectate = 'mine';
+  speed = 1;
+  race.focus = null;
+  extras?.resetSpectate();
+}
+
+function leaveDaily() {
+  race.daily = null;
+  if (savedCourse) setCourse(savedCourse);
+  savedCourse = null;
+  track.rebuild();
+}
+
+async function startDaily(simulated) {
+  if (mode !== 'menu') return;
+  const status = dailyStatus();
+  if (!simulated && !status.open) return;
+  document.activeElement?.blur();
+  const entries = await loadEntries(status.raceKey);
+  if (mode !== 'menu') return;
+  savedCourse = COURSE.key;
+  race.nature = false;
+  race.daily = { seed: status.raceKey, entries };
+  setCourse(DAILY.course);
+  seedRandom(status.raceKey); // 赛道中心线也要用同一颗种子
+  track.rebuild();
+  race.reset();
+  river.rebuild();
+  ducks.reset(race.ducks);
+  effects.reset();
+  ui.clearRoll();
+  ui.clearInk();
+  extras.setNature(true);
+  resetSpectate();
+  if (!entries.length) {
+    spectate = 'first';
+    extras.setCam('first');
+  }
+  rig.update(race.view, mode, 0, 0, true);
+  beginCountdown();
+}
+
+function onNatureToggle(on) {
+  PLAYER.nature = on;
+  race.nature = on;
+  extras.setNature(on);
+  if (mode === 'menu') rebuildRace();
+}
+
+// 观赛镜头：第 1 名每帧跟随，其余固定
+function updateFocus() {
+  if (!auto()) {
+    race.focus = null;
+    return;
+  }
+  if (spectate === 'first') race.focus = race.ranking[0];
+  else if (spectate === 'mine') race.focus = null;
+}
+
+function pickDuckAt(x, y) {
+  pointer.set((x / innerWidth) * 2 - 1, -(y / innerHeight) * 2 + 1);
+  raycaster.setFromCamera(pointer, rig.camera);
+  let best = null;
+  let bestD = Infinity;
+  for (const duck of race.ducks) {
+    hitSphere.center.copy(duck.position).y += 0.8;
+    const r = hitSphere.radius;
+    hitSphere.radius = r * 1.5 * Math.max(1, duck.size);
+    const hit = raycaster.ray.intersectsSphere(hitSphere);
+    hitSphere.radius = r;
+    if (!hit) continue;
+    const d = rig.camera.position.distanceTo(duck.position);
+    if (d < bestD) [best, bestD] = [duck, d];
+  }
+  return best;
+}
+
+// 结算榜：前 12 名 + 玩家自己
+function buildBoard() {
+  const rows = race.ranking.slice(0, 12).map((d, i) => ({ rank: i + 1, name: d.name, me: d.isPlayer }));
+  const myRank = race.ranking.indexOf(race.player) + 1;
+  if (myRank > 12) rows.push({ rank: myRank, name: race.player.name, me: true });
+  return rows;
+}
+
+function finishAuto() {
+  const rank = race.player.finishRank || race.ranking.indexOf(race.player) + 1;
+  let board = null;
+  const awards = [];
+  if (race.daily) {
+    board = buildBoard();
+    const registered = race.player.entryId === 'me';
+    if (registered) {
+      const fresh = awardFor(rank);
+      for (const key of fresh) awards.push(`🎁 解锁【${REWARDS[key].label}】`);
+      if (!fresh.length) awards.push('奖励已在背包(DIY 工坊可用)');
+      extras.refreshDiy();
+    } else {
+      awards.push('未报名：报名后参赛才能领取奖励');
+    }
+  }
+  mode = 'finished';
+  ui.setMode(mode);
+  ui.showResult(rank, race.elapsed, board, awards);
+}
+
 function handle(event) {
   const { player } = race;
-  const near = (duck) => Math.abs(duck.s - player.s) < 30;
+  const view = race.view;
+  const near = (duck) => Math.abs(duck.s - view.s) < 30;
   switch (event.type) {
     case 'crash':
       effects.splash(event.position, 36, 1.1);
@@ -267,6 +469,31 @@ function handle(event) {
       // 手里没道具时才会抽到新的
       if (event.duck.isPlayer && player.itemRoll > 0.3) ui.rollItem(player.item);
       break;
+    case 'itemReplace':
+      ui.toast(`🔁 ${ITEMS[event.from].label} 已被新道具替换`);
+      break;
+    case 'fence':
+      if (near(event.duck)) effects.fenceSparks(event.duck, event.side);
+      if (event.duck === player) rig.shake(0.3);
+      break;
+    case 'ink':
+      if (near(event.from) || event.target === player) effects.inkShot(event.from, event.target);
+      if (event.target === player) {
+        setTimeout(() => ui.inkSplat(), 380);
+        ui.toast('🦑 被墨汁糊脸啦！');
+      } else if (event.from === player) ui.toast(`🦑 墨汁命中 ${event.target.name}！`);
+      break;
+    case 'inkMiss':
+      if (event.from === player) ui.toast('附近没有目标…');
+      break;
+    case 'shockwave':
+      effects.quake(event.from.position, event.radius);
+      if (near(event.from)) rig.shake(event.from === player ? 0.5 : 0.3);
+      if (event.from === player) ui.toast(event.hits ? `🌀 震飞 ${event.hits} 只鸭！` : '🌀 周围没有鸭');
+      break;
+    case 'sprint':
+      ui.banner('最后 300 米！冲刺！');
+      break;
     case 'item':
       if (event.key === 'nitro' && near(event.duck)) effects.burst(event.duck);
       if (event.duck.isPlayer) {
@@ -283,8 +510,10 @@ function handle(event) {
       break;
     case 'miniBoost':
       effects.burst(event.duck);
-      rig.shake(0.2);
-      ui.toast('出弯小喷！');
+      if (event.duck === player) {
+        rig.shake(0.3);
+        ui.toast(event.level === 2 ? '🔥 火焰喷射！' : '出弯小喷！');
+      }
       break;
     case 'quip':
       // 换位和水怪的台词要顶掉正在显示的气泡
@@ -303,7 +532,7 @@ function handle(event) {
       }
       break;
     case 'swapBlocked':
-      ui.toast(event.cooldown > 0 ? `换位能量恢复中 ${Math.ceil(event.cooldown)}s` : '现在没有可换的目标');
+      ui.toast('现在没有可换的目标');
       break;
     case 'monsterWarn':
       if (player.rank <= MONSTER.leaderRanks && near(event.monster)) ui.toast('⚠️ 水怪出没！快躲开！');
@@ -320,10 +549,19 @@ function handle(event) {
     case 'geyserHit':
       effects.splash(event.duck.position, 22, 1.2);
       break;
+    case 'victim':
+      ui.victim(`【天选大冤种】${event.duck.name} 发动乾坤换位，从第 ${event.from} 名反向逆袭至第 ${event.to} 名！`);
+      sadTrombone();
+      break;
     case 'playerFinish':
-      mode = 'finished';
-      ui.setMode(mode);
-      ui.showResult(event.rank, event.time);
+      if (auto()) {
+        finishWait = 6; // 多看几秒其他鸭冲线，再出榜
+        ding();
+      } else {
+        mode = 'finished';
+        ui.setMode(mode);
+        ui.showResult(event.rank, event.time);
+      }
       break;
   }
 }
@@ -331,9 +569,9 @@ function handle(event) {
 // 跟随画面的 DOM 效果：速度线、漂移蓄力弧
 const projected = new THREE.Vector3();
 function updateOverlay() {
-  const p = race.player;
+  const p = race.view;
   const racing = mode === 'race';
-  ui.speed(racing ? (p.boostMul - 1.18) / 0.45 : 0);
+  ui.speed(racing ? Math.max((p.boostMul - 1.18) / 0.45, p.kick * 0.9) : 0);
   if (!racing || !p.drift) {
     ui.driftArc(null);
     return;
@@ -356,6 +594,47 @@ let time = 0;
 let uiTimer = 0;
 let last = performance.now();
 
+const extras = new Extras({
+  toast: (text) => ui.toast(text),
+  onLook() {
+    const { player } = race;
+    player.model = PLAYER.model;
+    player.skin = PLAYER.skin;
+    player.finish = PLAYER.finish;
+    player.accessories = [...PLAYER.accessories];
+    player.spring.trigger(2.8);
+    race.setupPartner();
+    ducks.relabel(race.ducks[1]);
+    effects.reset();
+  },
+  onNature: onNatureToggle,
+  onNames(list) {
+    PLAYER.batchNames = list;
+    if (mode === 'menu' && !race.daily) rebuildRace();
+  },
+  onAuto: (on) => (race.autoItems = on),
+  onCam(kind) {
+    spectate = kind;
+    if (kind === 'mine') race.focus = null;
+  },
+  onSpeed: (value) => (speed = value),
+  onDaily: {
+    async join() {
+      const status = dailyStatus();
+      const { synced } = await register(status.raceKey);
+      extras.tickDaily();
+      ui.toast(synced ? '报名成功，已同步云端 ✓' : cloudEnabled ? '云端失败，已保存在本机 ✓' : '报名成功(本机模拟池) ✓');
+    },
+    go: () => startDaily(false),
+    sim: () => startDaily(true)
+  }
+});
+extras.setNature(PLAYER.nature);
+race.nature = PLAYER.nature;
+if (PLAYER.nature) rebuildRace();
+document.querySelector('[data-tab="diy"]').addEventListener('click', () => extras.equip());
+setInterval(() => mode === 'menu' && extras.tickDaily(), 1000);
+
 ducks.reset(race.ducks);
 loading.remove();
 ui.setMode(mode);
@@ -375,13 +654,19 @@ function tick(now) {
     }
     if (countdown <= 0) {
       mode = 'race';
+      // 模拟时钟归零：机关(巡逻漩涡/水柱)按 time 运动，每日赛必须所有人从同一刻开始
+      time = 0;
+      accumulator = 0;
+      controls.calibrate(); // 以开赛时的握持姿势为正
       race.running = true;
       ui.setMode(mode);
     }
   }
 
+  controls.update(dt, mode === 'race' && !auto());
+
   // 固定步长模拟，弹簧与碰撞在低帧率下也稳定
-  accumulator += dt;
+  accumulator += dt * speed;
   while (accumulator >= STEP) {
     time += STEP;
     race.step(STEP, time);
@@ -389,6 +674,11 @@ function tick(now) {
   }
 
   for (const event of race.events.splice(0)) handle(event);
+  updateFocus();
+  if (finishWait > 0 && mode === 'race' && ((finishWait -= dt) <= 0 || race.finishCount >= race.ducks.length)) {
+    finishWait = 0;
+    finishAuto();
+  }
 
   if ((uiTimer -= dt) <= 0) {
     uiTimer = 0.15;
@@ -396,9 +686,9 @@ function tick(now) {
   }
 
   const inMenu = mode === 'menu';
-  river.update(time, race.player.s);
-  rig.update(race.player, inMenu ? 'menu' : mode === 'countdown' ? 'countdown' : 'race', time, dt);
-  boxes.update(time, race.boxes, race.player.s);
+  river.update(time, race.view.s);
+  rig.update(race.view, inMenu ? 'menu' : mode === 'countdown' ? 'countdown' : 'race', time, dt);
+  boxes.update(time, race.boxes, race.view.s);
   effects.update(dt, time, race, renderer.domElement.height, inMenu);
   ducks.sync(race.ducks, rig.camera, inMenu ? race.player.position : null, time, dt);
   renderer.render(scene, rig.camera);
@@ -407,4 +697,4 @@ function tick(now) {
 }
 renderer.setAnimationLoop(tick);
 
-if (import.meta.env.DEV) window.__game = { race, renderer, scene, rig, river, ducks, effects, ui };
+if (import.meta.env.DEV) window.__game = { controls, race, renderer, scene, rig, river, ducks, effects, ui, extras, startDaily, get mode() { return mode; } };

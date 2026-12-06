@@ -1,7 +1,8 @@
 // 河道动态障碍的纯逻辑(不碰渲染)：深渊触手水怪、间歇冲天水柱
+import { random } from './rng.js';
 import { RACE, MONSTER, GEYSER, SPIN } from './config.js';
 
-const between = ([a, b]) => a + Math.random() * (b - a);
+const between = ([a, b]) => a + random() * (b - a);
 const raceS = (k) => RACE.startS + (RACE.finishS - RACE.startS) * k;
 
 export class Hazards {
@@ -13,9 +14,9 @@ export class Hazards {
     const [lo, hi] = GEYSER.range;
     this.geysers = Array.from({ length: count }, (_, i) => {
       // 分段随机，避开水怪巢穴
-      let s = raceS(lo + ((hi - lo) * (i + 0.2 + Math.random() * 0.6)) / count);
+      let s = raceS(lo + ((hi - lo) * (i + 0.2 + random() * 0.6)) / count);
       for (const m of this.monsters) if (Math.abs(s - m.s) < 22) s = m.s - 24;
-      return { s, l: (Math.random() * 2 - 1) * 3.6, period: between(GEYSER.period), phase: Math.random() * 6, level: 0 };
+      return { s, l: (random() * 2 - 1) * 3.6, period: between(GEYSER.period), phase: random() * 6, level: 0 };
     });
     // 巢穴和水柱周围不放固定机关
     race.track.zones = race.track.zones.filter(

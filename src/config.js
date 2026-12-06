@@ -21,6 +21,7 @@ export const FINISHES = {
 };
 
 // 特别皮肤：vinyl/lid 只用于眼皮、眉毛等通用部件的配色
+// beakMaterial(可选)：专属鸭嘴 MeshPhysicalMaterial 参数，rim 为边缘余烬/透光色；不填则是默认亮橘嘴
 function special(label, hex, swatch, extra = {}) {
   return { label, swatch, special: true, vinyl: { color: hex }, lid: { color: hex }, jelly: null, ...extra };
 }
@@ -86,37 +87,110 @@ export const SKINS = {
 
   // ---- 特别限定：整套接管材质 / 专属部件 / 尾流粒子(见 SpecialSkins.js) ----
   galaxy: special('星河宇宙鸭', '#4b2fa8', 'linear-gradient(135deg,#1b1250,#7b4dff,#35c8ff)'),
-  mecha: special('赛博机甲鸭', '#3a4150', 'linear-gradient(135deg,#2b303c 40%,#19e6ff 50%,#ff2fd0 60%,#2b303c 70%)'),
-  magma: special('熔岩霸王鸭', '#24181a', 'linear-gradient(135deg,#1a0f10 35%,#ff6a00 50%,#ffd000 55%,#1a0f10 70%)'),
+  mecha: special('赛博机甲鸭', '#3a4150', 'linear-gradient(135deg,#4a515c 44%,#3fe9ff 50%,#2b303c 56%)', {
+    beakMaterial: { color: '#b9c2cf', metalness: 1, roughness: 0.28 }
+  }),
+  magma: special('熔岩霸王鸭', '#24181a', 'linear-gradient(135deg,#1a0f10 35%,#ff6a00 50%,#ffd000 55%,#1a0f10 70%)', {
+    beakMaterial: { color: '#120b0c', metalness: 0.35, roughness: 0.14, clearcoat: 1, rim: '#a81e00' }
+  }),
   ghost: special('幽灵果冻鸭', '#4ff5d6', 'radial-gradient(circle,#e8fffb,#4ff5d6,#1aa8ff)'),
   koi: special('招财锦鲤鸭', '#e8342a', 'conic-gradient(#fff 0 35%,#e8342a 0 70%,#ffc42e 0)'),
   // hides：皮肤自带部件占用的配饰部位
-  strawhat: special('热血草帽鸭', '#ffc93a', 'linear-gradient(180deg,#f4c95d 40%,#e5342b 42% 62%,#fff 64%)', { hides: ['head', 'above'] }),
-  ninja: special('疾风忍鸭', '#ff8a1e', 'linear-gradient(135deg,#ff8a1e 55%,#1c1c24 55%)', { hides: ['head'] }),
-  golden: special('燃金爆发鸭', '#ffc81e', 'radial-gradient(circle,#fffbe0,#ffd21f 45%,#ff8a00)', { hides: ['head', 'above'] }),
-  swordsman: special('市松剑客鸭', '#1f9d63', 'repeating-conic-gradient(#1f9d63 0 25%,#14161c 0 50%) 0 0/8px 8px'),
-  eva: special('紫绿机甲鸭', '#6a2bc2', 'linear-gradient(135deg,#5a1fb0 55%,#7dff3a 55% 75%,#ff8a1e 75%)', { hides: ['above'] }),
+  strawhat: special('热血草帽鸭', '#ffc93a', 'repeating-linear-gradient(0deg,#f4c95d 0 30%,#1f4fa8 30% 52%,#f4f4ee 52% 70%,#1f4fa8 70% 100%)', { hides: ['head', 'above'] }),
+  ninja: special('疾风忍鸭', '#ff8a1e', 'linear-gradient(135deg,#1c1c24 50%,#b88a2a 50% 72%,#c3121d 72%)', { hides: ['head'] }),
+  // DIY 工坊：颜色/涂装/鸭嘴等由 Diy.js 实时改写
+  diy: special('我的专属鸭', '#ffd21f', 'conic-gradient(#ff5470,#ffd23f,#4de1a8,#4db8ff,#c77dff,#ff5470)', { hides: ['head', 'above', 'face'] }),
+  golden: special('燃金爆发鸭', '#ffc81e', 'radial-gradient(circle,#fffbe0,#ffd21f 45%,#ff8a00)', { hides: ['head', 'above'], lid: { color: '#c98600' } }),
+  swordsman: special('市松剑客鸭', '#a8743c', 'repeating-conic-gradient(#1e4d3a 0 25%,#1c1e21 0 50%) 0 0/8px 8px'),
+  eva: special('紫绿机甲鸭', '#351a80', 'linear-gradient(135deg,#2b1263 58%,#111116 58% 82%,#8dff3a 82%)', {
+    hides: ['above'], beakMaterial: { color: '#4a4e57', metalness: 0.95, roughness: 0.32 }
+  }),
+
+  // 高定盲盒隐藏款(见 skins/couture.js)
+  blackgold: special('黑金巴洛克鸭', '#17131a', 'linear-gradient(135deg,#0b090d 35%,#e9c36c 50%,#0b090d 65%)', {
+    hides: ['head', 'above'], lid: { color: '#c9a050', metalness: 0.9 }, beakMaterial: { color: '#e2c486', metalness: 1, roughness: 0.18, clearcoat: 0.6 }
+  }),
+  dunhuang: special('敦煌飞天鸭', '#1d6f8e', 'conic-gradient(#1d6f8e 0 40%,#c4392a 0 70%,#dba93f 0)', {
+    lid: { color: '#a97c2c' }, beakMaterial: { color: '#c99a3e', metalness: 0.85, roughness: 0.5 }
+  }),
+  vangogh: special('星月梵高鸭', '#1c3680', 'radial-gradient(circle at 70% 30%,#ffd45a 0 18%,#2f74c2 30%,#101f52 75%)', {
+    lid: { color: '#c98f22' }, beakMaterial: { color: '#e8a72c', metalness: 0.55, roughness: 0.38 }
+  }),
+  mermaid: special('极光人鱼鸭', '#bfaef5', 'linear-gradient(135deg,#f2a8e4,#a9b4fa,#9fe8fb)', {
+    hides: ['head'], lid: { color: '#8f74cc' }, beakMaterial: { color: '#f6efea', metalness: 0.2, roughness: 0.16, clearcoat: 1, iridescence: 0.9 }
+  }),
+  ukiyo: special('浮世绘浪花鸭', '#e8dcc0', 'radial-gradient(circle at 50% 32%,#d8341f 0 24%,#f3ead4 27% 55%,#132c63 58%)', {
+    lid: { color: '#8a6a50' }, beakMaterial: { color: '#6e0f12', metalness: 0.1, roughness: 0.1, clearcoat: 1, clearcoatRoughness: 0.04 }
+  }),
+  inkwash: special('江南水墨鸭', '#e6e0d0', 'linear-gradient(160deg,#f1ecdd 45%,#5a6a6e 65%,#2f5c3a 82%,#bd2a1c 84%)', {
+    lid: { color: '#6a6860' }, beakMaterial: { color: '#0e1412', metalness: 0.15, roughness: 0.12, clearcoat: 1 }
+  }),
+  stained: special('彩绘玻璃鸭', '#2a1a50', 'conic-gradient(#b30d33 0 25%,#1540bd 0 50%,#07844d 0 75%,#e09210 0)', {
+    lid: { color: '#3a2a20' }, beakMaterial: { color: '#a86d3a', metalness: 1, roughness: 0.36 }
+  }),
+  disco: special('迪斯科镜球鸭', '#cfd6e2', 'repeating-conic-gradient(#e8eef8 0 25%,#8c96aa 0 50%) 0 0/6px 6px', {
+    lid: { color: '#7a8498', metalness: 1 }, beakMaterial: { color: '#6f7886', metalness: 1, roughness: 0.04, clearcoat: 1 }
+  }),
+  astronaut: special('太空宇航鸭', '#e6e8ee', 'linear-gradient(180deg,#f4f5f8 45%,#d93a2e 45% 55%,#2358c8 55% 65%,#f4f5f8 65%)', {
+    hides: ['head', 'above', 'neck'], lid: { color: '#8a93a4' }, beakMaterial: { color: '#d4a04a', metalness: 0.8, roughness: 0.3 }
+  }),
+  amber: special('金箔琥珀鸭', '#e88c0a', 'radial-gradient(circle at 35% 30%,#fff0b0,#ffab14 35%,#a85000)', {
+    lid: { color: '#b05e00' }, beakMaterial: { color: '#9a4a08', metalness: 0, roughness: 0.04, clearcoat: 1, emissive: '#3a1500', rim: '#d87a10', rimPower: 1.6 }
+  }),
+
+  // 影视风格致敬(见 skins/cinema.js)
+  monkey: special('金箍行者鸭', '#6a451f', 'linear-gradient(135deg,#3d2614 40%,#ffcc4a 52%,#8a1712 70%)', {
+    hides: ['head', 'above', 'neck'], lid: { color: '#8a5a22' }, beakMaterial: { color: '#e9b440', metalness: 1, roughness: 0.24 }
+  }),
+  talisman: special('古宅贴符鸭', '#8cbcae', 'linear-gradient(180deg,#9fd0c0 38%,#ffd831 38% 56%,#151d45 56%)', {
+    hides: ['head', 'above', 'face'], lid: { color: '#4f8070' }, beakMaterial: { color: '#4f6a58', metalness: 0.85, roughness: 0.46 }
+  }),
+  ironduck: special('红金动力鸭', '#8e0a14', 'radial-gradient(circle,#d8f8ff 0 14%,#d9b66c 24% 44%,#8e0a14 48%)', {
+    lid: { color: '#c9a050', metalness: 0.9 }, beakMaterial: { color: '#e0bd7a', metalness: 1, roughness: 0.16, clearcoat: 1 }
+  }),
+  wizard: special('魔法学徒鸭', '#2a2a32', 'repeating-linear-gradient(45deg,#781626 0 5px,#d59a2c 5px 8px)', {
+    hides: ['head', 'above', 'face', 'neck'], lid: { color: '#6a5a50' }, beakMaterial: { color: '#c77a14', metalness: 0.25, roughness: 0.14, clearcoat: 1, rim: '#8a4a00' }
+  }),
+  knight: special('暗夜骑士鸭', '#23262d', 'linear-gradient(135deg,#23262d 55%,#5c4a2a 55% 68%,#0d0e12 68%)', {
+    hides: ['head', 'above'], lid: { color: '#565c68' }, beakMaterial: { color: '#50555e', metalness: 0.95, roughness: 0.38 }
+  }),
+  matrix: special('矩阵特工鸭', '#0a2414', 'repeating-linear-gradient(90deg,#030705 0 3px,#2cff7a 3px 5px,#030705 5px 7px)', {
+    hides: ['face'], lid: { color: '#2a6a44' }, beakMaterial: { color: '#dfe6ee', metalness: 1, roughness: 0.07 }
+  }),
+  captain: special('深海船长鸭', '#5a341c', 'linear-gradient(180deg,#121015 30%,#b7914a 30% 38%,#4a2a17 38% 70%,#6e1418 70%)', {
+    hides: ['head', 'above', 'face'], lid: { color: '#6a4426' }, beakMaterial: { color: '#a07c38', metalness: 0.95, roughness: 0.52 }
+  }),
+  kaiju: special('核能巨兽鸭', '#2a2e34', 'linear-gradient(135deg,#1e2125 45%,#10c8ff 52%,#1e2125 60%)', {
+    hides: ['head', 'above'], lid: { color: '#4a5058' }, beakMaterial: { color: '#101114', metalness: 0.3, roughness: 0.55 }
+  }),
 
   // ---- 情侣 CP：partner 指向搭子皮肤 ----
-  demon: special('暗夜恶魔', '#4a1020', 'linear-gradient(135deg,#17070d,#c0102c)', { couple: 'angel', hides: ['head', 'above'] }),
-  angel: special('圣光天使', '#fff3d6', 'linear-gradient(135deg,#ffffff,#ffd96a)', { couple: 'demon', hides: ['head', 'above'] }),
+  demon: special('暗夜恶魔', '#4a1020', 'linear-gradient(135deg,#0b0508 45%,#c79a3b 50%,#a50d24 56%)', {
+    couple: 'angel', hides: ['head', 'above'], lid: { color: '#3a0a14' },
+    beakMaterial: { color: '#15090c', metalness: 0.92, roughness: 0.3, rim: '#d4280f', rimPower: 2.4 }
+  }),
+  angel: special('圣光天使', '#f6e6c8', 'linear-gradient(135deg,#ffffff,#ffd96a)', {
+    couple: 'demon', hides: ['head', 'above'], beakMaterial: { color: '#e3c995', metalness: 0.95, roughness: 0.22 }
+  }),
   berry: special('草莓奶昔', '#ff7fa8', 'linear-gradient(180deg,#ff6d9a,#fff0f4)', { couple: 'soda' }),
   soda: special('海盐苏打', '#4fc8f0', 'linear-gradient(180deg,#2fb8f0,#f0fdff)', { couple: 'berry' })
 };
 
 export const SKIN_GROUPS = {
-  special: Object.keys(SKINS).filter((k) => SKINS[k].special && !SKINS[k].couple),
+  special: Object.keys(SKINS).filter((k) => SKINS[k].special && !SKINS[k].couple && k !== 'diy'),
   couple: Object.keys(SKINS).filter((k) => SKINS[k].couple),
   normal: Object.keys(SKINS).filter((k) => !SKINS[k].special)
 };
 
 // 后排追赶：按与第 1 名的赛道距离给基础速度乘系数
 export const RUBBER_BAND = {
-  leaderFactors: [0.96, 0.97, 0.98], // 第 1/2/3 名的轻微阻尼
-  deadZone: 5,      // 落后这么多米以内不加速
-  fullGap: 40,      // 落后达到这么多米时给满加速
-  maxFactor: 1.16,  // 追赶上限
-  smoothing: 1.5    // 系数变化的缓动速度(越大越跟手)
+  leaderFactors: [0.94, 0.95, 0.96], // 第 1/2/3 名的阻尼：领头集团不会无限跑远
+  deadZone: 8,      // 落后这么多米以内不加速
+  fullGap: 56,      // 落后达到这么多米时给满加速
+  maxFactor: 1.26,  // 追赶上限
+  smoothing: 1.5,   // 系数变化的缓动速度(越大越跟手)
+  playerReach: 40,  // 玩家落后领跑超过这个距离时，领跑集团额外收速(越长的赛道越需要)
+  leaderBrake: 0.07 // 上述收速的最大幅度
 };
 
 // 乾坤换位
@@ -127,14 +201,14 @@ export const SWAP = {
   beam: 0.45,         // 闪电光束时长，结束瞬间互换
   face: 1.5,          // 互换后斗鸡眼时长
   protect: 1.5,       // 互换后防连撞
-  cooldown: 6,        // 全场两次换位的最短间隔
   weight: 0.35,       // 问号箱里的基础权重(其余道具各为 1)
   rankBonus: 1.1      // 最后一名额外增加的权重，按名次线性分配
 };
 
 // 深渊触手水怪
 export const MONSTER = {
-  lairs: [0.4, 0.78],  // 巢穴位置(起点到终点的比例)
+  lairs: [0.4, 0.78],  // 巢穴位置(起点到终点的比例)，由赛程配置覆盖
+  maxLairs: 5,         // 视图池大小
   leaderRanks: 3,      // 只抓前几名
   radiusS: 7,          // 抓取范围：沿河半长
   radiusL: 3.2,        // 抓取范围：横向半宽(河道半宽 6.5，贴边可躲开)
@@ -151,6 +225,7 @@ export const MONSTER = {
 // 间歇冲天水柱
 export const GEYSER = {
   count: [3, 4],
+  max: 9,              // 视图池大小
   range: [0.22, 0.74], // 分布在赛道中段
   period: [4, 6.5],
   active: 1.4,         // 每个周期里喷发时长
@@ -162,14 +237,21 @@ export const GEYSER = {
 
 // 问号箱道具
 export const ITEMS = {
-  giant: { label: '巨无霸', icon: '🦖', duration: 4, scale: 2.2, multiplier: 1.15 },
-  soap: { label: '大肥皂', icon: '🧼', life: 14, spin: 1.4, face: 1.5 },
+  giant: { label: '巨无霸药水', icon: '🧪', duration: 5, scale: 2.2, multiplier: 1.22, fling: 1.6 },
+  ink: { label: '整蛊墨汁弹', icon: '🦑', rank: 3, splat: 3, blobs: 7 },
+  soap: { label: '滑溜大肥皂', icon: '🧼', life: 14, spin: 1.5, face: 1.5, slow: 1.5 },
+  shockwave: { label: '震荡冲击波', icon: '🌀', radius: 11, push: 11, stun: 0.8 },
   nitro: { label: '超级氮气', icon: '⚡️', duration: 2.8, multiplier: 1.9 },
-  zap: { label: '呆萌电击', icon: '🌩️', targets: 3, range: 45, duration: 2 },
+  zap: { label: '呆萌电击', icon: '🌩️', targets: 3, range: 90, duration: 2 },
   swap: { label: '乾坤换位', icon: '🔄' }
 };
 
-export const DRIFT = { charge: 0.6, boost: 1.2, multiplier: 1.45, lean: 0.52 };
+// 漂移：蓄力满 0.8 s 蓝火花、1.6 s 橙红火焰，松开按段位获得 +35% 起的小喷
+export const DRIFT = { charge: 0.8, charge2: 1.6, boost: 1.2, boost2: 1.7, multiplier: 1.35, multiplier2: 1.5, lean: 0.44, steer: 11.5, spray: 2 };
+// 手感：普通转向在急弯里被削弱，高速时离心力把鸭子甩向弯外
+export const HANDLING = { steerSpeed: 8, bendCurve: 0.014, bendSteerLoss: 0.5, centrifugal: 0.3, fenceSlow: 0.88, fenceSparkSpeed: 3.5 };
+// 移动端体感：5° 死区、倾角 >22° 且速度够时自动漂移、约 32° 打满转向
+export const GYRO = { deadzone: 5, driftTilt: 22, fullLock: 32, minSpeed: 12 };
 export const COUPLE = { range: 6, multiplier: 1.05, name: '我的CP' };
 
 // slot 相同的配饰互斥
@@ -206,7 +288,9 @@ export const PLAYER = {
   model: 'normal',
   skin: 'classic',
   finish: 'jelly',
-  accessories: []
+  accessories: [],
+  batchNames: [],
+  nature: false
 };
 
 // 人机鸭“盲盒”权重
@@ -225,17 +309,59 @@ export const RACE = {
   duckCount: 80,         // 建议 60~100
   halfWidth: 6.5,        // 河道半宽
   startS: 30,            // 起跑线(沿河道的弧长)
-  finishS: 1278,         // 终点线
-  totalLength: 1365,     // 河道总长(终点后留缓冲水域)
+  finishS: 2230,         // 终点线(随赛程改写)
+  totalLength: 2317,     // 河道总长(终点后留缓冲水域)
   duckRadius: 0.62,
   draft: 0.18,           // 吃水深度(鸭高 1.5 的 12%)
-  playerPace: 14.4,      // 基础流速(米/秒)
-  aiPace: [13.4, 16.4],
+  playerPace: 26,        // 基础流速(米/秒)：标准 2200 m 约 70 秒
+  aiPace: [25, 29],
   whirlpools: 18,
   rapids: 22,
-  patrols: [262, 575, 872, 1118], // 横向巡逻大漩涡的位置(放在直道上)
-  boxSpacing: 118        // 问号箱每隔多少米一排
+  patrols: [],           // 横向巡逻大漩涡的位置
+  boxSpacing: 90,        // 问号箱每隔多少米一排(双排)
+  sprintBanner: 300,     // 剩多少米时提示冲刺
+  sprintNarrow: 0.84,    // 冲刺直道的宽度倍率
+  density: 1,            // 机关密度倍率(每日赛更密)
+  paceScale: 1           // 流速倍率(每日赛用来把总时长压到 95~110 秒)
 };
+
+// 赛程：长度(米)。默认标准 2200 m，约 60~75 秒
+export const COURSES = {
+  short: { label: '短途', length: 1200 },
+  standard: { label: '标准', length: 2200 },
+  marathon: { label: '马拉松', length: 3600 },
+  // 每日全服赛专用赛道：3200 m，漩涡/触手/道具箱更密(不出现在赛程胶囊里)
+  daily: { label: '每日全服', length: 3200, dense: true, hidden: true, paceScale: 0.86 }
+};
+
+// 每日全球大漂流：开闸时刻(UTC，预留多场制数组)；赛道固定 daily
+export const DAILY = { times: ['13:00'], course: 'daily', rosterSize: 80, namePool: 12 };
+// 赛道分段(占全程比例)：起跑宽阔段 → 连续 S 弯漂移段 → 深渊激流段 → 冲刺直道
+export const SEGMENTS = [0, 0.2, 0.55, 0.85, 1];
+export const COURSE = { key: 'standard' };
+
+// 按赛程重写 RACE / MONSTER 的长度相关参数
+export function setCourse(key) {
+  const course = COURSES[key] ?? COURSES.standard;
+  COURSE.key = Object.hasOwn(COURSES, key) ? key : 'standard';
+  const L = course.length;
+  const at = (k) => RACE.startS + L * k;
+  RACE.finishS = RACE.startS + L;
+  RACE.totalLength = RACE.finishS + 87;
+  // 激流段按间距摊开：每 ~380 m 一个巡逻大漩涡，其余按段落密度
+  const patrolCount = Math.max(2, Math.round((L * 0.35) / 330));
+  RACE.patrols = Array.from({ length: patrolCount }, (_, i) => at(0.5 + (0.32 * (i + 0.5)) / patrolCount));
+  RACE.whirlpools = Math.round(L / 60);
+  RACE.rapids = Math.round(L / 52);
+  RACE.density = course.dense ? 1.35 : 1;
+  RACE.paceScale = course.paceScale ?? 1;
+  RACE.boxSpacing = course.dense ? 70 : 90;
+  const lairs = Math.min(MONSTER.maxLairs, Math.max(2, Math.round((L * 0.3) / (course.dense ? 190 : 270))));
+  MONSTER.lairs = Array.from({ length: lairs }, (_, i) => 0.58 + (0.25 * (i + 0.5)) / lairs);
+  GEYSER.count = [Math.max(3, Math.round(L / 480)), Math.min(GEYSER.max, Math.max(4, Math.round(L / 400)))];
+  return course;
+}
+setCourse('standard');
 
 export const SKILLS = {
   turbo: { cooldown: 6, duration: 2.2, multiplier: 1.7 },
@@ -250,5 +376,6 @@ export function applyUrlOverrides() {
   if (Object.hasOwn(FINISHES, q.get('finish') ?? '')) PLAYER.finish = q.get('finish');
   if (Object.hasOwn(SKINS, q.get('skin') ?? '')) PLAYER.skin = q.get('skin');
   if (q.has('acc')) PLAYER.accessories = q.get('acc').split(',').filter((a) => Object.hasOwn(ACCESSORIES, a));
+  if (Object.hasOwn(COURSES, q.get('course') ?? '')) setCourse(q.get('course'));
   if (q.get('sign')) SIGN.text = q.get('sign').slice(0, 24);
 }

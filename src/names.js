@@ -1,4 +1,5 @@
 // 人机鸭的趣味昵称
+import { random } from './rng.js';
 const BASE = [
   '脆皮大学生', '早八怨种', '在逃公主', '退堂鼓一级', '秋名山鸭神', '摸鱼大王', '干饭第一名', '熬夜冠军',
   '社恐本恐', '精神离职', '显眼包', '电子榨菜', 'i人鸭', 'e人鸭', '暴躁小鸭', '躺平艺术家',
@@ -11,11 +12,11 @@ const SUFFIX = ['', '', '', '', '2号', '本鸭', '666', '_', '呀', '酱', 'Pro
 export function randomNames(count) {
   const names = new Set();
   // 先保证每个梗昵称都出场一次，再用后缀补足
-  for (const name of [...BASE].sort(() => Math.random() - 0.5)) if (names.size < count) names.add(name);
+  for (const name of [...BASE].sort(() => random() - 0.5)) if (names.size < count) names.add(name);
   while (names.size < count) {
-    names.add(BASE[Math.floor(Math.random() * BASE.length)] + SUFFIX[Math.floor(Math.random() * SUFFIX.length)]);
+    names.add(BASE[Math.floor(random() * BASE.length)] + SUFFIX[Math.floor(random() * SUFFIX.length)]);
   }
-  return [...names].sort(() => Math.random() - 0.5);
+  return [...names].sort(() => random() - 0.5);
 }
 
 // 头顶吐槽气泡

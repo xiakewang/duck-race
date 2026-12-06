@@ -5,7 +5,7 @@ import { RACE, SIGN } from './config.js';
 import { WAVE_GLSL, getWaveHeight } from './Track.js';
 
 const CHUNK = 60; // 沿河分块长度，相机看不到的段整块剔除
-const FLOW = 9;   // 水纹顺流速度(米/秒)
+const FLOW = 18;  // 水纹顺流速度(米/秒)
 const BANK_Y = 1.2; // 岸边高度，要高过涌浪
 
 const NOISE_GLSL = /* glsl */ `
@@ -80,11 +80,28 @@ export class River {
     this.scene = scene;
     this.track = track;
     this.time = { value: 0 };
-    this.zoneGroup = new THREE.Group();
-    scene.add(this.zoneGroup);
-    this.arches = []; // 供相机穿门时压低机位
-
+    this.arches = []; // 供相机穿门时压低机位(切换赛程时原地更新，相机持有同一个数组)
     this.wood = new THREE.MeshStandardMaterial({ map: woodTexture(), roughness: 0.75 });
+    this.group = null;
+    this.rebuild();
+  }
+
+  // 切换赛程后重建整条河：旧网格全部释放
+  rebuild() {
+    if (this.group) {
+      this.scene.remove(this.group);
+      this.group.traverse((o) => {
+        o.geometry?.dispose();
+        if (o.material && o.material !== this.wood) o.material.dispose?.();
+      });
+    }
+    this.group = new THREE.Group();
+    this.scene.add(this.group);
+    this.zoneGroup = new THREE.Group();
+    this.group.add(this.zoneGroup);
+    this.arches.length = 0;
+    this.patrols = [];
+
     this.#buildWater();
     this.#buildBanks();
     this.#buildRails();
@@ -94,13 +111,15 @@ export class River {
     const { startS, finishS } = RACE;
     this.#buildGantry(startS + 3, SIGN);
     const span = finishS - startS;
-    [['1 / 4', '#2fbf8f'], ['半 程', '#4a8dff'], ['最后冲刺', '#ff8a2e']].forEach(([text, background], i) =>
-      this.#buildGantry(startS + (span * (i + 1)) / 4, { text, background, color: '#ffffff' })
+    [['1 / 4', '#2fbf8f', 0.25], ['半 程', '#4a8dff', 0.5]].forEach(([text, background, k]) =>
+      this.#buildGantry(startS + span * k, { text, background, color: '#ffffff' })
     );
+    this.#buildGantry(finishS - RACE.sprintBanner, { text: '最后 300 米', background: '#ff8a2e', color: '#ffffff' });
     this.#buildGantry(finishS, { text: 'FINISH', background: '#243b73', color: '#ffe14d' });
     this.#buildLine(startS + 1);
     this.#buildLine(finishS);
     this.#buildZoneMaterials();
+    this.buildZones();
   }
 
   // 沿河铺一条带状网格
@@ -116,7 +135,9 @@ export class River {
       const s = s0 + (i / along) * (s1 - s0);
       for (let j = 0; j <= acrossSegments; j++) {
         const k = j / acrossSegments;
-        const l = l0 + (l1 - l0) * k;
+        const a = typeof l0 === 'function' ? l0(s) : l0;
+        const b = typeof l1 === 'function' ? l1(s) : l1;
+        const l = a + (b - a) * k;
         this.track.toWorld(s, l, v, typeof y === 'function' ? y(k) : y);
         positions.push(v.x, v.y, v.z);
         river.push(s, l);
@@ -210,7 +231,7 @@ export class River {
 
         vec3 view = normalize(cameraPosition - vWorld);
         float fresnel = pow(1.0 - max(dot(n, view), 0.0), 3.0);
-        float edge = abs(l) / ${RACE.halfWidth.toFixed(1)};
+        float edge = abs(l) / (${RACE.halfWidth.toFixed(2)} * ${this.#widthGLSL()});
         vec3 color = mix(vec3(0.015, 0.36, 0.62), vec3(0.09, 0.62, 0.70), smoothstep(0.25, 1.0, edge));
         color += vec3(0.05, 0.20, 0.20) * clamp(h * 2.2, -0.35, 1.0); // 浪峰透亮、浪谷深
         color = mix(color, vec3(0.5, 0.8, 0.98), fresnel * 0.58);
@@ -257,15 +278,18 @@ export class River {
       }
     `);
     // 水面保持不透明，果冻鸭的折射缓冲里才能采到它
-    const half = this.track.halfWidth + 0.45;
-    this.#chunks((s0, s1) => this.scene.add(new THREE.Mesh(this.#ribbon(s0, s1, -half, half, 20, 0), material)));
+    const half = (s) => this.track.halfAt(s) + 0.45;
+    this.#chunks((s0, s1) => this.group.add(new THREE.Mesh(this.#ribbon(s0, s1, (s) => -half(s), half, 20, 0), material)));
   }
 
   // 到整条中心线的最近距离(2 米采样足够)
-  #distanceToRiver(x, z) {
+  // 河道朝向被限制在 ±80° 内，z 单调：只需扫描 s 附近 ±240 米的采样点
+  #distanceToRiver(x, z, s) {
     let best = Infinity;
     const { samples } = this.track;
-    for (let i = 0; i < samples.length; i += 4) {
+    const from = Math.max(0, Math.floor((s - 240) / 0.5 / 4) * 4);
+    const to = Math.min(samples.length, Math.ceil((s + 240) / 0.5));
+    for (let i = from; i < to; i += 4) {
       const p = samples[i].p;
       const d = (p.x - x) ** 2 + (p.z - z) ** 2;
       if (d < best) best = d;
@@ -277,21 +301,27 @@ export class River {
     return BANK_Y + Math.max(0, distance - this.track.halfWidth - 8) * 0.12;
   }
 
+  // 冲刺段收窄的 GLSL 因子(与 Track.halfAt 同一条曲线)
+  #widthGLSL() {
+    const { narrowFrom: a, narrowTo: b } = this.track;
+    return `(1.0 - ${(1 - RACE.sprintNarrow).toFixed(3)} * smoothstep(${a.toFixed(2)}, ${b.toFixed(2)}, s))`;
+  }
+
   #buildBanks() {
     const w = this.track.halfWidth;
     const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, side: THREE.DoubleSide });
+    const innerAt = (s) => this.track.halfAt(s) + 0.38;
     const sand = new THREE.Color('#e8cd8f');
     const grass = new THREE.Color('#6cbf4b');
     const grassDark = new THREE.Color('#4a9e3f');
     const tint = (k, s) => (k < 0.07 ? sand : Math.sin(s * 0.21 + k * 9) > 0.35 ? grassDark : grass);
-    const inner = w + 0.38;
     const width = 20;
     this.#chunks((s0, s1) => {
       for (const side of [-1, 1]) {
         const geo = this.#ribbon(
           s0, s1,
-          side < 0 ? -inner - width : inner,
-          side < 0 ? -inner : inner + width,
+          side < 0 ? (s) => -innerAt(s) - width : innerAt,
+          side < 0 ? (s) => -innerAt(s) : (s) => innerAt(s) + width,
           16, 0,
           (k, s) => tint(side < 0 ? 1 - k : k, s)
         );
@@ -299,26 +329,33 @@ export class River {
         const river = geo.attributes.aRiver;
         for (let i = 0; i < position.count; i++) {
           const offset = Math.abs(river.getY(i));
+          const inner = innerAt(river.getX(i));
           const lip = offset < inner + 0.1;
-          const d = this.#distanceToRiver(position.getX(i), position.getZ(i));
+          const d = this.#distanceToRiver(position.getX(i), position.getZ(i), river.getX(i));
           // 另一段河道离得更近：按那段的距离决定，落在水里就沉下去
-          const wet = !lip && d < w + 0.2;
-          position.setY(i, lip ? -0.5 : wet ? -0.9 : this.#landHeight(Math.min(d, offset)));
+          const wet = !lip && d < this.track.halfAt(river.getX(i)) + 0.2;
+          position.setY(i, lip ? -0.5 : wet ? -0.9 : this.#landHeight(Math.min(d, offset + (w - this.track.halfAt(river.getX(i))))));
         }
         geo.deleteAttribute('aRiver');
         geo.deleteAttribute('aCurve');
         geo.computeVertexNormals();
         geo.computeBoundingSphere();
-        this.scene.add(new THREE.Mesh(geo, material));
+        this.group.add(new THREE.Mesh(geo, material));
       }
     });
+    let minX = Infinity;
+    let maxX = -Infinity;
+    for (const { p } of this.track.samples) {
+      minX = Math.min(minX, p.x);
+      maxX = Math.max(maxX, p.x);
+    }
     const ground = new THREE.Mesh(
-      new THREE.PlaneGeometry(420, this.track.samples.at(-1).p.z + 300),
+      new THREE.PlaneGeometry(maxX - minX + 420, this.track.samples.at(-1).p.z + 300),
       new THREE.MeshStandardMaterial({ color: '#58ad45', roughness: 1 })
     );
     ground.rotation.x = -Math.PI / 2;
-    ground.position.set(0, -1.6, this.track.samples.at(-1).p.z / 2);
-    this.scene.add(ground);
+    ground.position.set((minX + maxX) / 2, -1.6, this.track.samples.at(-1).p.z / 2);
+    this.group.add(ground);
   }
 
   #buildRails() {
@@ -339,9 +376,9 @@ export class River {
       let p = 0;
       let q = 0;
       for (const side of [-1, 1]) {
-        const l = side * (this.track.halfWidth + 0.3);
         for (let i = 0; i < perChunk; i++) {
           const s = s0 + i * spacing;
+          const l = side * (this.track.halfAt(s) + 0.3);
           this.track.toWorld(s, l, dummy.position);
           dummy.rotation.set(0, 0, 0);
           dummy.scale.set(1, 1, 1);
@@ -349,7 +386,7 @@ export class River {
           posts.setMatrixAt(p++, dummy.matrix);
           for (const y of [1.2, 1.55]) {
             this.track.toWorld(s, l, a, y);
-            this.track.toWorld(s + spacing, l, b, y);
+            this.track.toWorld(s + spacing, side * (this.track.halfAt(s + spacing) + 0.3), b, y);
             dummy.position.addVectors(a, b).multiplyScalar(0.5);
             dummy.scale.set(1, 1, a.distanceTo(b));
             dummy.lookAt(b);
@@ -360,7 +397,7 @@ export class River {
       }
       posts.computeBoundingSphere();
       beams.computeBoundingSphere();
-      this.scene.add(posts, beams);
+      this.group.add(posts, beams);
     });
   }
 
@@ -381,7 +418,7 @@ export class River {
         const side = i % 2 ? 1 : -1;
         const dist = 2.5 + Math.random() * 11;
         this.track.toWorld(start + Math.random() * CHUNK, side * (this.track.halfWidth + dist), dummy.position);
-        const d = this.#distanceToRiver(dummy.position.x, dummy.position.z);
+        const d = this.#distanceToRiver(dummy.position.x, dummy.position.z, start + CHUNK / 2);
         dummy.position.y = this.#landHeight(Math.min(d, this.track.halfWidth + dist)) - 0.15;
         dummy.scale.setScalar(d < this.track.halfWidth + 2 ? 0 : 0.65 + Math.random() * 0.75);
         dummy.rotation.set(0, Math.random() * 6.28, 0);
@@ -392,7 +429,7 @@ export class River {
       }
       crowns.computeBoundingSphere();
       trunks.computeBoundingSphere();
-      this.scene.add(crowns, trunks);
+      this.group.add(crowns, trunks);
     });
   }
 
@@ -412,7 +449,7 @@ export class River {
     this.buoys = [];
     for (let s = RACE.startS + 12; s < RACE.finishS; s += 14) {
       for (const side of [-1, 1]) {
-        this.buoys.push({ s, position: this.track.toWorld(s, side * (this.track.halfWidth + 0.02)) });
+        this.buoys.push({ s, position: this.track.toWorld(s, side * (this.track.halfAt(s) + 0.02)) });
       }
     }
     this.buoyMesh = new THREE.InstancedMesh(body, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3 }), this.buoys.length);
@@ -420,12 +457,12 @@ export class River {
     this.buoyMesh.frustumCulled = false;
     this.buoyMesh.count = 0;
     this.dummy = new THREE.Object3D();
-    this.scene.add(this.buoyMesh);
+    this.group.add(this.buoyMesh);
   }
 
   #buildGantry(s, sign) {
     const group = new THREE.Group();
-    const w = this.track.halfWidth + 0.55;
+    const w = this.track.halfAt(s) + 0.55;
     const postGeo = new THREE.CylinderGeometry(0.28, 0.34, 10, 12);
     for (const side of [-1, 1]) {
       const post = new THREE.Mesh(postGeo, this.wood);
@@ -447,7 +484,7 @@ export class River {
     }
     this.track.toWorld(s, 0, group.position);
     group.rotation.y = this.track.headingAt(s);
-    this.scene.add(group);
+    this.group.add(group);
     this.arches.push(s);
   }
 
@@ -463,7 +500,7 @@ export class River {
       `,
       { transparent: true, depthWrite: false, lift: 0.03 }
     );
-    this.scene.add(new THREE.Mesh(this.#patch(s, 0, 0.6, this.track.halfWidth, 4, 40), material));
+    this.group.add(new THREE.Mesh(this.#patch(s, 0, 0.6, this.track.halfWidth, 4, 40), material));
   }
 
   // 以 (s,l) 为中心的矩形贴片，uv 归一化到 -1..1

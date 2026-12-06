@@ -1,11 +1,13 @@
 // 鸭群渲染：玩家、CP 搭子 + 镜头附近几只用高模单体(MeshPhysical，特别皮肤只出现在这里)；
 // 其余按 造型 × 轻量材质 实例化，颜色走 instanceColor
+import { proportionOf } from './Diy.js';
 import * as THREE from 'three';
 import { SKINS, ACCESSORIES, RACE } from './config.js';
 import { MODEL_KEYS } from './DuckModels.js';
 import { LITE_KINDS, liteKind, accessoryMotion } from './DuckFactory.js';
 import { WakeField } from './River.js';
 
+const UNIT = [1, 1, 1];
 const HERO_SLOTS = 5; // 玩家 + 4(有 CP 时它占其中一个)
 const BUBBLE_TIME = 1.5;
 const LABEL_LIMIT = 8;
@@ -271,7 +273,9 @@ export class DuckRenderer {
       // 起步瞬间的 Q 弹拉伸
       const stretch = duck.dash > 0 ? Math.sin(Math.PI * (1 - duck.dash / 0.35)) : 0;
       const size = duck.size;
-      dummy.scale.set(scaleXZ * size * (1 - stretch * 0.14), scaleY * size * (1 - stretch * 0.16), scaleXZ * size * (1 + stretch * 0.34));
+      // DIY 体型比例(大头/胖墩)：整体缩放，挂件跟着一起缩，不会穿模
+      const [px, py, pz] = duck.skin === 'diy' ? proportionOf() : UNIT;
+      dummy.scale.set(scaleXZ * size * px * (1 - stretch * 0.14), scaleY * size * py * (1 - stretch * 0.16), scaleXZ * size * pz * (1 + stretch * 0.34));
       // 空翻时绕身体中心转，而不是绕脚底
       if (duck.flip) {
         this.centre.set(0, 0.75 * size, 0);
@@ -315,7 +319,7 @@ export class DuckRenderer {
 
       const label = this.labels[duck.id];
       const tall = duck.accessories.some((a) => ACCESSORIES[a].slot === 'head' || ACCESSORIES[a].slot === 'above');
-      label.position.set(duck.position.x, duck.position.y + (tall ? 2.1 : 1.8) * duck.size, duck.position.z);
+      label.position.set(duck.position.x, duck.position.y + (tall ? 2.1 : 1.8) * duck.size * (duck.skin === 'diy' ? proportionOf()[1] : 1), duck.position.z);
       // 近处标签按距离缩小，避免糊脸
       const shrink = THREE.MathUtils.clamp(camera.position.distanceTo(label.position) / 14, 0.5, 1);
       label.scale.set(label.userData.size.x * shrink, label.userData.size.y * shrink, 1);
