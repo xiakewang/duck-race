@@ -23,12 +23,24 @@ export class CameraRig {
     this.size = { width: 1, height: 1 };
     this.shift = 0;
     this.orbitYaw = 0.38;
-    this.orbitPitch = 0.24;
+    this.orbitPitch = 0.2;
     this.orbitVelYaw = 0;
     this.orbitDragging = false;
     this.orbitIdle = 0;
     this.drawerShiftTarget = 0;
     this.drawerShiftCurrent = 0;
+    this.closeup = 0; // 高光特写(0~1，越大越近)
+    this.closeupGoal = 0;
+    this.aerial = 0; // 竖屏录制安全框：拉高俯视(0~1)
+    this.aerialGoal = 0;
+  }
+
+  setCloseup(on) {
+    this.closeupGoal = on ? 1 : 0;
+  }
+
+  setAerial(on) {
+    this.aerialGoal = on ? 1 : 0;
   }
 
   setDrawerShift(px) {
@@ -43,7 +55,7 @@ export class CameraRig {
 
   orbitDrag(dx, dy) {
     this.orbitYaw -= dx * 0.0085;
-    this.orbitPitch = THREE.MathUtils.clamp(this.orbitPitch + dy * 0.0045, 0.06, 0.56);
+    this.orbitPitch = THREE.MathUtils.clamp(this.orbitPitch + dy * 0.0045, 0.05, 0.5);
     this.orbitVelYaw = lerp(this.orbitVelYaw, -dx * 0.0085 * 55, 0.45);
   }
 
@@ -53,7 +65,7 @@ export class CameraRig {
 
   resetOrbit() {
     this.orbitYaw = 0.38;
-    this.orbitPitch = 0.24;
+    this.orbitPitch = 0.2;
     this.orbitVelYaw = 0;
     this.orbitIdle = 0;
   }
@@ -83,7 +95,7 @@ export class CameraRig {
           this.orbitYaw += dt * 0.14;
         }
       }
-      const dist = this.portrait ? 5.2 : 4.25;
+      const dist = this.portrait ? 4.5 : 3.7; // 鸭子已放大 1.38 倍，相对原视距实际近约 25%
       const a = player.heading + this.orbitYaw;
       const horiz = Math.cos(this.orbitPitch) * dist;
       const height = 0.85 + Math.sin(this.orbitPitch) * dist + player.waterY * 0.2;
@@ -94,15 +106,17 @@ export class CameraRig {
       const countdown = mode === 'countdown';
       const surgeBack = Math.min(1, Math.max(0, (player.boostMul - 1) / 0.7));
       this.pull = damp(this.pull, surgeBack * 1.5 + (player.size - 1) * 3, 4, dt);
-      const back = (this.portrait ? 8.2 : 7.6) + this.pull;
+      this.closeup = snap ? this.closeupGoal : damp(this.closeup, this.closeupGoal, 5, dt);
+      this.aerial = snap ? this.aerialGoal : damp(this.aerial, this.aerialGoal, 3, dt);
+      const back = ((this.portrait ? 6.4 : 5.9) + this.pull) * lerp(1, 0.55, this.closeup) + this.aerial * 4;
       this.followS = snap ? player.s : damp(this.followS, player.s, 12, dt);
       const lateral = player.l * 0.72;
-      let height = (this.portrait ? 8.4 : 5.8) + (player.size - 1) * 1.4;
+      let height = ((this.portrait ? 6.6 : 4.5) + (player.size - 1) * 1.4) * lerp(1, 0.62, this.closeup) + this.aerial * 9;
       // 靠近龙门架时压低机位，从招牌下方穿过
       const cameraS = this.followS - back;
       const gap = Math.min(...this.arches.map((s) => Math.abs(cameraS - s)));
-      height = lerp(5.1, height, smoothstep(gap, 3, 22));
-      if (countdown) height = 5.1; // 起跑前放低，让招牌入镜
+      height = lerp(4.2, height, smoothstep(gap, 3, 22));
+      if (countdown) height = 4.2; // 起跑前放低，让招牌入镜
       // 机位随浪轻微起伏
       this.lift = damp(this.lift, player.waterY * 0.3, 3, dt);
       this.air = snap ? 0 : damp(this.air ?? 0, player.lift, 8, dt); // 被抓/顶飞时镜头跟着抬起

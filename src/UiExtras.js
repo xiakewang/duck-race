@@ -51,7 +51,7 @@ export class Extras {
   }
 
   resetSpectate() {
-    $('spectate').querySelectorAll('[data-cam]').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.cam === 'mine')));
+    $('spectate').querySelectorAll('[data-cam]').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.cam === 'director')));
     $('spectate').querySelectorAll('[data-speed]').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.speed === '1')));
   }
 

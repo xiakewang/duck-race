@@ -99,8 +99,8 @@ body:not([data-mode="menu"]) .menu-only { display: none !important; }
   display: inline-flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 800;
 }
 #lobby-ctl-mode[data-mode="gyro"] .icon-swipe { display: none; }
-#lobby-ctl-mode[data-mode="swipe"] .icon-gyro { display: none; }
-#lobby-ctl-mode[data-mode="swipe"] { background: rgba(255, 247, 214, 0.88); border-color: #ffd43b; }
+#lobby-ctl-mode[data-mode="touch"] .icon-gyro { display: none; }
+#lobby-ctl-mode[data-mode="touch"] { background: rgba(255, 247, 214, 0.88); border-color: #ffd43b; }
 
 /* 2. 右上角：每日全球大漂流倒计时胶囊 */
 #lobby-tr { position: absolute; top: var(--top); right: var(--right); z-index: 15; }
@@ -369,6 +369,7 @@ body.drawer-open #lobby-br { opacity: 0; pointer-events: none; transform: transl
 #drift-arc .fill { stroke: #ffd23f; stroke-width: 7; stroke-dasharray: 0 100; }
 #drift-arc.full .fill { stroke: #35e0ff; filter: drop-shadow(0 0 5px #35e0ff); }
 #drift-arc.max .fill { stroke: #ff5a1f; filter: drop-shadow(0 0 7px #ff7a2f); }
+#drift-arc.purple .fill { stroke: #b455ff; filter: drop-shadow(0 0 9px #c77bff); }
 
 /* 冲刺速度线 */
 #speedlines { position: fixed; inset: 0; pointer-events: none; opacity: 0; visibility: hidden; transition: opacity 0.18s ease-out, visibility 0s 0.2s; overflow: hidden; }
@@ -402,7 +403,7 @@ body:not(.touch) .touch-only { display: none !important; }
 body.touch #dock, body.touch #stamps, body.touch #drift-arc-hint { display: none !important; }
 #ctl-mode { position: absolute; top: calc(var(--top) + 48px); left: var(--left); padding: 7px 12px; border-radius: 14px; font-size: 13px; font-weight: 800; pointer-events: auto; }
 #ctl-mode[data-mode="gyro"]::before { content: "📱 "; }
-#ctl-mode[data-mode="swipe"]::before { content: "👆 "; }
+#ctl-mode[data-mode="touch"]::before { content: "👆 "; }
 #cast-btn { position: absolute; right: max(18px, env(safe-area-inset-right)); bottom: max(22px, env(safe-area-inset-bottom)); width: 112px; height: 112px; border-radius: 50%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; background: radial-gradient(circle at 35% 28%, rgba(255, 251, 224, 0.75), rgba(255, 190, 40, 0.6)); border: 3px solid rgba(255, 255, 255, 0.8); box-shadow: 0 6px 0 rgba(160, 100, 0, 0.35), 0 8px 22px rgba(0, 0, 0, 0.2); color: var(--ink); touch-action: manipulation; pointer-events: auto; }
 #cast-btn:active:not(:disabled) { transform: translateY(4px) scale(0.97); box-shadow: 0 2px 0 rgba(160, 100, 0, 0.35); }
 #cast-btn:disabled { filter: grayscale(0.7); opacity: 0.45; }
@@ -501,3 +502,18 @@ body:not([data-nature="1"]) .nature-only { display: none !important; }
   #countdown.pop { animation-duration: 0.95s; animation-timing-function: steps(1); }
   .rotate-phone .phone-body, .pill-dot { animation: none; }
 }
+
+/* ---- 导演控制台 / 9:16 安全框 / 纯净录屏 ---- */
+#director { position: fixed; left: var(--left); top: 50%; transform: translateY(-50%); z-index: 9; width: 176px; display: flex; flex-direction: column; gap: 6px; padding: 10px; border-radius: 14px; color: #fff; background: rgba(15, 28, 48, 0.82); border: 1px solid rgba(255, 255, 255, 0.35); backdrop-filter: blur(6px); }
+#director strong { font-size: 13px; }
+#director button { padding: 6px 8px; border-radius: 9px; font-size: 12px; font-weight: 800; background: rgba(255, 255, 255, 0.16); color: #fff; pointer-events: auto; }
+#director button[aria-pressed="true"] { background: var(--yellow); color: var(--ink); }
+#director .dir-row { display: flex; gap: 4px; }
+#director .dir-row button { flex: 1; }
+#director small { font-size: 10px; opacity: 0.75; line-height: 1.35; }
+#safe-frame { position: fixed; top: 0; bottom: 0; left: 50%; width: min(100vw, calc(100vh * 9 / 16)); transform: translateX(-50%); z-index: 4; pointer-events: none; border: 2px dashed rgba(255, 255, 255, 0.9); box-shadow: 0 0 0 100vmax rgba(8, 16, 30, 0.5); }
+#safe-frame span { position: absolute; top: 6px; left: 8px; font-size: 11px; font-weight: 800; color: #fff; opacity: 0.85; }
+body.clean-ui #hud, body.clean-ui #director, body.clean-ui #victim, body.clean-ui #banner, body.clean-ui #toast, body.clean-ui #countdown, body.clean-ui #speedlines, body.clean-ui #drift-arc, body.clean-ui #safe-frame span { display: none !important; }
+#clean-restore { position: fixed; left: 0; top: 0; width: 38px; height: 38px; z-index: 12; opacity: 0.04; background: #fff; border-radius: 0 0 14px 0; pointer-events: auto; }
+#clean-restore:hover { opacity: 0.5; }
+#victim.gossip { background: linear-gradient(90deg, #7048e8, #e64980); }

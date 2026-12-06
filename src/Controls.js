@@ -1,4 +1,4 @@
-// 移动端操控：陀螺仪体感转向 + 自动漂移，以及【滑屏】降级模式(按住左/右半屏转向)
+// 移动端操控：陀螺仪体感转向 + 自动漂移，以及【触屏】备用模式(长按左/右半屏持续转向)
 // 输出写进 race.input：steer(-1..1 连续转向)、drift(是否漂移)、swipe(漂移方向)
 import { GYRO } from './config.js';
 
@@ -45,16 +45,19 @@ export class TouchControls {
     this.enabled = isTouch;
     this.onModeChange = onModeChange;
     this.toast = toast;
-    this.mode = 'gyro'; // gyro | swipe
+    this.mode = 'gyro'; // gyro | touch
     this.raw = 0; // 当前传感器倾角(未减零点)
     this.zero = 0;
-    this.manualTilt = null; // 调试/滑屏模式的虚拟倾角
+    this.manualTilt = null; // 调试用的虚拟倾角
+    this.vt = 0; // 触屏模式的平滑虚拟倾角(松手后平滑回正)
+    this.active = false;
     this.state = { on: false, dir: 0 };
-    this.hold = null; // { id, side, t }
+    this.hold = null; // { id(touch.identifier), side, t }
     this.hasSensor = false;
     this.listening = false;
     this.denied = false;
     if (!isTouch) return;
+    this.#bindTouch();
     addEventListener('orientationchange', () => this.calibrate());
     screen.orientation?.addEventListener?.('change', () => this.calibrate());
   }
@@ -71,10 +74,10 @@ export class TouchControls {
       try {
         if ((await Ctor.requestPermission()) !== 'granted') {
           this.denied = true;
-          return this.#fail('未授权体感，已切换滑屏');
+          return this.#fail('未授权体感，已切换触屏');
         }
       } catch {
-        return this.#fail('体感授权失败，已切换滑屏');
+        return this.#fail('体感授权失败，已切换触屏');
       }
     }
     if (!this.listening) {
@@ -87,7 +90,7 @@ export class TouchControls {
     }
     // 1.5 秒内收不到任何读数 → 视为传感器不可用(多见于桌面浏览器/非 https)
     await new Promise((r) => setTimeout(r, 1500));
-    if (!this.hasSensor) return this.#fail('未检测到陀螺仪，已切换滑屏');
+    if (!this.hasSensor) return this.#fail('未检测到陀螺仪，已切换触屏');
     this.calibrate();
     this.#set('gyro');
     return true;
@@ -95,7 +98,7 @@ export class TouchControls {
 
   #fail(message) {
     this.toast?.(message);
-    this.#set('swipe');
+    this.#set('touch');
     return false;
   }
 
@@ -107,15 +110,15 @@ export class TouchControls {
     this.onModeChange?.(mode);
   }
 
-  // 【体感 / 滑屏】切换接口
+  // 【体感 / 触屏】切换接口
   async setMode(mode) {
     if (mode === 'gyro') return this.enableGyro();
-    this.#set('swipe');
+    this.#set('touch');
     return true;
   }
 
   toggle() {
-    return this.setMode(this.mode === 'gyro' ? 'swipe' : 'gyro');
+    return this.setMode(this.mode === 'gyro' ? 'touch' : 'gyro');
   }
 
   // 以当前握持姿势为“正”
@@ -123,27 +126,57 @@ export class TouchControls {
     this.zero = this.raw;
   }
 
-  /* 滑屏模式：按住左/右半屏，按得越久倾得越大，抬手即回正 */
+  /* 触屏模式：长按左半屏持续左转、右半屏持续右转；按得越久倾得越大，松手平滑回正。
+     多指隔离：只追踪第一根落在画布上的手指(touch.identifier)，其余手指(如右手点技能键)互不干扰 */
+  #bindTouch() {
+    const canvas = document.querySelector('#app canvas');
+    if (!canvas) return;
+    const option = { passive: false };
+    canvas.addEventListener('touchstart', (e) => {
+      if (this.mode !== 'touch' || !this.active) return;
+      e.preventDefault();
+      if (this.hold) return; // 已有一根手指在转向，新手指忽略
+      const t = e.changedTouches[0];
+      this.hold = { id: t.identifier, side: t.clientX < innerWidth / 2 ? -1 : 1, t: 0 };
+    }, option);
+    canvas.addEventListener('touchmove', (e) => {
+      if (!this.hold) return;
+      for (const t of e.changedTouches) {
+        if (t.identifier !== this.hold.id) continue;
+        const side = t.clientX < innerWidth / 2 ? -1 : 1;
+        if (side !== this.hold.side) this.hold = { ...this.hold, side, t: 0 }; // 手指滑过中线：换方向
+      }
+    }, option);
+    const end = (e) => {
+      if (!this.hold) return;
+      for (const t of e.changedTouches) if (t.identifier === this.hold.id) this.hold = null;
+    };
+    canvas.addEventListener('touchend', end, option);
+    canvas.addEventListener('touchcancel', end, option);
+  }
+
+  // 桌面 ?touch=1 调试：用鼠标指针模拟
   pointerDown(e) {
-    if (this.mode !== 'swipe' || this.hold) return false;
-    this.hold = { id: e.pointerId, side: e.clientX < innerWidth / 2 ? -1 : 1, t: 0 };
+    if (this.mode !== 'touch' || this.hold || e.pointerType !== 'mouse') return false;
+    this.hold = { id: `p${e.pointerId}`, side: e.clientX < innerWidth / 2 ? -1 : 1, t: 0 };
     return true;
   }
 
   pointerMove(e) {
-    if (this.hold && e.pointerId === this.hold.id) {
+    if (this.hold && this.hold.id === `p${e.pointerId}`) {
       const side = e.clientX < innerWidth / 2 ? -1 : 1;
       if (side !== this.hold.side) this.hold = { ...this.hold, side, t: 0 };
     }
   }
 
   pointerUp(e) {
-    if (this.hold && e.pointerId === this.hold.id) this.hold = null;
+    if (this.hold && this.hold.id === `p${e.pointerId}`) this.hold = null;
   }
 
   // 每个渲染帧调用，把倾角翻译成 race.input
   update(dt, active) {
     const input = this.race.input;
+    this.active = active;
     if (!this.enabled) return;
     if (!active) {
       input.steer = 0;
@@ -155,9 +188,16 @@ export class TouchControls {
     let tilt = 0;
     if (this.manualTilt !== null) tilt = this.manualTilt;
     else if (this.mode === 'gyro') tilt = this.raw - this.zero;
-    else if (this.hold) {
-      this.hold.t += dt;
-      tilt = this.hold.side * Math.min(GYRO.fullLock, 6 + this.hold.t * 60);
+    else {
+      // 触屏：按住时虚拟倾角越按越大，松手后按阻尼平滑回到 0
+      let target = 0;
+      if (this.hold) {
+        this.hold.t += dt;
+        target = this.hold.side * Math.min(GYRO.fullLock, 6 + this.hold.t * 60);
+      }
+      this.vt += (target - this.vt) * Math.min(1, dt * (this.hold ? 18 : 8));
+      if (Math.abs(this.vt) < 0.3) this.vt = 0;
+      tilt = this.vt;
     }
     input.steer = steerFromTilt(tilt);
     autoDrift(this.state, tilt, this.race.player.vs);

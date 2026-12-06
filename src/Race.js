@@ -1,7 +1,7 @@
 // 比赛逻辑(纯模拟，不碰渲染)：水流、涌浪、追赶、操控与漂移、机关、水怪与水柱、道具、碰撞打转、CP 羁绊、排名
 import { random, seedRandom, unseedRandom } from './rng.js';
 import * as THREE from 'three';
-import { RACE, PLAYER, SKINS, SKILLS, SPIN, ITEMS, DRIFT, HANDLING, COUPLE, RUBBER_BAND, SWAP, AI_SKIN_WEIGHTS, AI_FINISH_WEIGHTS, AI_ACCESSORY_CHANCE, ACCESSORIES, MODEL_OPTIONS } from './config.js';
+import { RACE, COURSE, PLAYER, SKINS, SKILLS, SPIN, ITEMS, DRIFT, HANDLING, COUPLE, RUBBER_BAND, SWAP, AI_SKIN_WEIGHTS, AI_FINISH_WEIGHTS, AI_ACCESSORY_CHANCE, ACCESSORIES, MODEL_OPTIONS } from './config.js';
 import { JellySpring } from './Spring.js';
 import { getWaveHeight, surgeAt } from './Track.js';
 import { randomNames } from './names.js';
@@ -72,6 +72,8 @@ export class Race {
     this.cooldowns = { turbo: 0, shock: 0 };
     this.soaps = []; // 水面上的滑溜肥皂
     this.sprintAnnounced = false;
+    this.leader = null;
+    this.lastOvertake = -99;
     this.aiTurboTimer = 2;
     this.partner = null;
     this.linked = false;
@@ -135,6 +137,8 @@ export class Race {
         slow: 0,
         stun: 0, // 被冲击波震晕：短时间内不能开漂移
         boostPower: DRIFT.multiplier,
+        boostDur: 1,
+        boostHitT: -9,
         kick: 0, // 漂移喷射瞬间的镜头/速度线冲击
         fenceT: 0,
         item: null,
@@ -207,17 +211,25 @@ export class Race {
   // 双排问号箱：每处两排(相隔 8 米)，每排 4~5 个横跨整条河道；激流段排布更密
   #buildBoxes() {
     this.boxes = [];
+    this.cooling = []; // 正在重生的箱子
     const R = RACE.finishS - RACE.startS;
     for (let s = RACE.startS + 75; s < RACE.finishS - 60;) {
-      const k = (s - RACE.startS) / R;
+      const k = COURSE.ultra ? 0 : (s - RACE.startS) / R;
       for (const row of [0, 8]) {
         const rs = s + row;
         const half = this.track.halfAt(rs) - 1.2;
         const n = (Math.floor(s / 7) + row) % 2 ? 4 : 5;
-        for (let i = 0; i < n; i++) {
-          const l = (i / (n - 1) - 0.5) * 2 * half;
-          this.boxes.push({ s: rs, l, respawn: 0, position: this.track.toWorld(rs, l) });
+        // 大弯道：弯心内侧优先放箱子(奖励漂移切内线)，外侧让出一个位置
+        const bend = this.track.curveAt(rs);
+        const inner = Math.abs(bend) > 0.01 ? -Math.sign(bend) : 0;
+        const lanes = [];
+        for (let i = 0; i < n; i++) lanes.push((i / (n - 1) - 0.5) * 2 * half);
+        if (inner) {
+          lanes.sort((a, b) => a * inner - b * inner); // 外侧(乘 inner 后最小)在前
+          lanes.shift();
+          lanes.push(inner * (half - 0.2));
         }
+        for (const l of lanes) this.boxes.push({ s: rs, l, respawn: 0, position: this.track.toWorld(rs, l) });
       }
       s += k > 0.55 && k < 0.85 ? RACE.boxSpacing * 0.6 : RACE.boxSpacing;
     }
@@ -247,6 +259,7 @@ export class Race {
       this.#updateLink();
       this.#checkFinish();
       this.updateRanking();
+      this.#watchLeader();
     }
     for (const duck of this.ducks) {
       duck.wobbleCooldown -= dt;
@@ -257,7 +270,8 @@ export class Race {
       duck.size = damp(duck.size, duck.giant > 0 ? ITEMS.giant.scale : 1, 7, dt);
       if (duck.faceT > 0 && (duck.faceT -= dt) <= 0) duck.faceModel = null; // 恢复原造型
     }
-    this.updateTransforms(time, dt);
+    // 模拟只需要每只鸭的水平位置(涌浪判定用)；水面起伏、倾斜、朝向这些纯视觉量由渲染帧每帧只给镜头附近的鸭算一次
+    for (const duck of this.ducks) this.track.toWorld(duck.s, duck.l, duck.position);
   }
 
   #drive(duck, dt, time) {
@@ -282,11 +296,14 @@ export class Race {
     let want = 1;
     if (duck.turbo > 0) want = SKILLS.turbo.multiplier;
     if (duck.nitro > 0) want = Math.max(want, ITEMS.nitro.multiplier);
-    if (duck.boost > 0) want = Math.max(want, duck.boostPower);
+    // 漂移喷射：加成随剩余时间线性衰减回基础速度
+    const boostWant = duck.boost > 0 ? 1 + (duck.boostPower - 1) * Math.min(1, duck.boost / (duck.boostDur || 1)) : 1;
+    if (duck.boost > 0) want = Math.max(want, boostWant);
     if (duck.rapid > 0) want = Math.max(want, 1.4);
     if (duck.giant > 0) want = Math.max(want, ITEMS.giant.multiplier);
     if (this.linked && (duck.isPlayer || duck.isPartner)) want *= COUPLE.multiplier;
-    duck.boostMul = damp(duck.boostMul, want, want > duck.boostMul ? 7 : 2.2, dt);
+    const boostOnly = duck.boost > 0 && want === boostWant;
+    duck.boostMul = damp(duck.boostMul, want, boostOnly ? 14 : want > duck.boostMul ? 7 : 2.2, dt);
     target *= duck.boostMul;
 
     const armored = duck.turbo > 0 || duck.nitro > 0 || duck.giant > 0;
@@ -298,6 +315,12 @@ export class Race {
     } else {
       const wrapped = Math.atan2(Math.sin(duck.swirl), Math.cos(duck.swirl));
       duck.swirl = damp(wrapped, 0, 5, dt); // 转回正面
+    }
+    // 弯道外侧减速区：高速没漂移就被甩到弯外，贴着外岸跑要吃减速(人机同样适用，漂移中不受影响)
+    if (!duck.drift && !armored && duck.vs > 11) {
+      const bend = this.track.curveAt(duck.s);
+      const outer = (duck.l * Math.sign(bend)) / half;
+      if (Math.abs(bend) > 0.008 && outer > 0.45) target *= 1 - (1 - HANDLING.outerSlow) * smoothstep(outer, 0.45, 0.9);
     }
     if (duck.slow > 0) target *= 0.55;
     if (duck.spinT > 0) target *= 0.4;
@@ -320,9 +343,25 @@ export class Race {
     duck.l += duck.vl * dt;
 
     // 护栏：柔和回弹。回弹速度有下限，顶着墙按方向键也不会粘住
-    const limit = this.track.halfAt(duck.s) - RACE.duckRadius * Math.min(duck.size, 1.7);
+    const limit = this.track.halfAt(duck.s) - RACE.duckRadius * Math.min(duck.size, 1.7) * 0.85; // 碰撞半径缩 15%，视觉上贴到岸才算撞
     if (Math.abs(duck.l) > limit) {
       const side = Math.sign(duck.l);
+      if (duck.drift) {
+        // 漂移撞墙：立刻中断漂移、蓄力清零(蓝/橙/紫火熄灭)并轻微减速，防止蹭墙攒超级加速
+        duck.drift = 0;
+        duck.driftCharge = 0;
+        duck.vs *= 0.92;
+        duck.vl = -side * 1.5;
+        this.wobble(duck, 2.4);
+        this.events.push({ type: 'driftBreak', duck });
+      }
+      if (duck.boost > 0) {
+        // 喷射中撞岸：立刻终止喷射，速度回到正常巡航
+        duck.vs /= Math.max(1, duck.boostMul);
+        duck.boost = 0;
+        duck.boostMul = 1;
+        duck.kick = 0;
+      }
       duck.l = side * limit;
       const into = duck.vl * side;
       if (into > 2) this.wobble(duck, 2.2);
@@ -378,10 +417,10 @@ export class Race {
       if (!drift || duck.spinT > 0 || duck.stun > 0) {
         // 松开漂移键：按蓄力段位获得小喷(打转/被震中断则作废)
         if (duck.spinT <= 0 && duck.stun <= 0 && duck.driftCharge >= DRIFT.charge) {
-          const level = duck.driftCharge >= DRIFT.charge2 ? 2 : 1;
-          duck.boost = level === 2 ? DRIFT.boost2 : DRIFT.boost;
-          duck.boostPower = level === 2 ? DRIFT.multiplier2 : DRIFT.multiplier;
-          duck.kick = level === 2 ? 1.4 : 1;
+          const level = duck.driftCharge >= DRIFT.charge3 ? 3 : duck.driftCharge >= DRIFT.charge2 ? 2 : 1;
+          duck.boost = duck.boostDur = [0, DRIFT.boost, DRIFT.boost2, DRIFT.boost3][level];
+          duck.boostPower = [0, DRIFT.multiplier, DRIFT.multiplier2, DRIFT.multiplier3][level];
+          duck.kick = [0, 1, 1.4, 1.9][level];
           duck.dash = 0.35;
           this.wobble(duck, 2.8);
           this.events.push({ type: 'miniBoost', duck, level });
@@ -393,7 +432,14 @@ export class Race {
         duck.driftCharge += dt;
         // 方向锁定、转向灵敏：顺打加大弧线，反打收窄；不受离心力影响
         const steer = dir === duck.drift ? 1 : dir === -duck.drift ? 0.3 : 0.7;
-        duck.vl = damp(duck.vl, duck.drift * DRIFT.steer * steer, 14, dt);
+        // 转向角速度较旧版降 35%，再用平滑阻尼 + 侧滑角上限(vl ≤ vs·tan(maxSlip))，轻微操作不会漂过头撞岸
+        // 顺着弯心方向漂(切内线)抓地更强：侧滑上限与转向都有加成；弯外仍残留一点离心力
+        const bend = this.track.curveAt(duck.s);
+        const inward = Math.abs(bend) > 0.004 && -Math.sign(bend) === duck.drift ? DRIFT.grip : 1;
+        const slip = Math.min(DRIFT.steer * steer * inward, Math.max(2, duck.vs) * Math.tan(DRIFT.maxSlip) * inward);
+        // 同向切内线：不但去掉外甩，还额外向弯心引导(抓地咬弯)；反向/直道只留一点残余离心力
+        const pull = inward > 1 ? -DRIFT.guide : DRIFT.residual;
+        duck.vl = damp(duck.vl, duck.drift * slip + this.#outward(duck) * pull, DRIFT.damp, dt);
         return;
       }
     }
@@ -428,6 +474,10 @@ export class Race {
         const d = Math.sqrt(d2);
         const ns = ds / d;
         const nl = dl / d;
+        if (!((a.isPlayer && b.isPartner) || (a.isPartner && b.isPlayer))) {
+          this.#boostHit(a);
+          this.#boostHit(b);
+        }
         const mass = (duck) => (duck.giant > 0 ? 0.05 : duck.nitro > 0 ? 0.05 : duck.turbo > 0 ? 0.35 : duck.isPlayer ? 0.55 : 1); // 质量倒数
         const ia = mass(a);
         const ib = mass(b);
@@ -454,6 +504,16 @@ export class Race {
         }
       }
     }
+  }
+
+  // 喷射加速中撞到别的鸭子：剩余加成削掉 60%(0.4 s 内只算一次)
+  #boostHit(duck) {
+    if (duck.boost <= 0 || this.elapsed - duck.boostHitT < 0.4) return;
+    duck.boostHitT = this.elapsed;
+    const keep = 1 - DRIFT.hitCut;
+    duck.boost *= keep;
+    duck.boostMul = 1 + (duck.boostMul - 1) * keep;
+    duck.kick *= keep;
   }
 
   #canSpin(duck) {
@@ -504,6 +564,7 @@ export class Race {
   }
 
   #spin(duck, duration, turns, dir, face, faceTime = SPIN.faceTime) {
+    duck.boost = 0; // 被撞得打转：喷射加成作废
     duck.spinT = duck.spinDur = duration;
     duck.spinTurns = turns;
     duck.spinDir = dir;
@@ -554,6 +615,18 @@ export class Race {
     }
   }
 
+  // 终点前 100 米领头羊易主：吃瓜导播的高光事件
+  #watchLeader() {
+    const leader = this.ranking[0];
+    if (leader === this.leader) return;
+    const prev = this.leader;
+    this.leader = leader;
+    if (prev && !prev.finishRank && !leader.finishRank && leader.s > RACE.finishS - 100 && this.elapsed - this.lastOvertake > 2.5) {
+      this.lastOvertake = this.elapsed;
+      this.events.push({ type: 'lastOvertake', duck: leader, from: prev });
+    }
+  }
+
   updateRanking() {
     this.ranking.sort((a, b) => {
       if (a.finishRank || b.finishRank) return (a.finishRank || 1e9) - (b.finishRank || 1e9);
@@ -577,16 +650,34 @@ export class Race {
 
   /* ---------------- 问号箱与道具 ---------------- */
 
+  // 箱子按 s 升序排列：每只鸭二分查找自己身边的箱子，几十万米的赛道也只查几个；重生计时只处理“冷却中”的箱子
   #updateBoxes(dt) {
-    for (const box of this.boxes) {
-      if (box.respawn > 0) {
-        box.respawn -= dt;
-        continue;
+    const cooling = this.cooling;
+    for (let i = cooling.length - 1; i >= 0; i--) {
+      const box = cooling[i];
+      box.respawn -= dt;
+      if (box.respawn <= 0) {
+        box.respawn = 0;
+        cooling[i] = cooling[cooling.length - 1];
+        cooling.pop();
       }
-      for (const duck of this.ducks) {
-        const reach = 0.45 + RACE.duckRadius * duck.size;
-        if (Math.abs(duck.s - box.s) > reach || Math.abs(duck.l - box.l) > reach || duck.finishRank || duck.captive || duck.hop > 0) continue;
+    }
+    const boxes = this.boxes;
+    for (const duck of this.ducks) {
+      if (duck.finishRank || duck.captive || duck.hop > 0) continue;
+      const reach = 0.45 + RACE.duckRadius * duck.size;
+      let lo = 0;
+      let hi = boxes.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (boxes[mid].s < duck.s - reach) lo = mid + 1;
+        else hi = mid;
+      }
+      for (let b = lo; b < boxes.length && boxes[b].s <= duck.s + reach; b++) {
+        const box = boxes[b];
+        if (box.respawn > 0 || Math.abs(duck.l - box.l) > reach) continue;
         box.respawn = BOX_RESPAWN;
+        cooling.push(box);
         this.events.push({ type: 'box', position: box.position.clone(), duck });
         // 手动模式：手里还有没放的道具时，撞到新箱子直接用新道具覆盖旧的(旧的不会被释放)
         const replace = duck.item && duck.isPlayer && !this.#auto(duck);
@@ -872,10 +963,12 @@ export class Race {
     return hits;
   }
 
-  updateTransforms(time, dt) {
+  // 视觉姿态：focusS 不为空时，只处理 focusS ± range 以内的鸭(其余在雾里，不会被画出来)
+  updateTransforms(time, dt, focusS = null, range = 140) {
     const forward = 0.65;
     const side = 0.45;
     for (const duck of this.ducks) {
+      if (focusS !== null && Math.abs(duck.s - focusS) > range) continue;
       const p = this.track.toWorld(duck.s, duck.l, duck.position);
       const heading = this.track.headingAt(duck.s);
       const sin = Math.sin(heading);
@@ -889,7 +982,7 @@ export class Race {
       duck.slopeS += (slopeS - duck.slopeS) * k;
 
       duck.waterY = h(0, 0);
-      p.y = duck.waterY - RACE.draft * duck.size + duck.lift;
+      p.y = duck.waterY - RACE.draft * duck.size * RACE.visualScale + duck.lift;
 
       // 漂移时车头明显甩向弯心
       const turn = duck.drift ? duck.drift * 0.5 : clamp(duck.vl * 0.06, -0.45, 0.45);

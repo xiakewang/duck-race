@@ -18,6 +18,20 @@
   <div id="flash" aria-hidden="true"></div>
   <div id="ink" aria-hidden="true"></div>
   <div id="victim" role="status" aria-live="assertive"></div>
+  <div id="safe-frame" aria-hidden="true" hidden><span>9:16 录制安全框</span></div>
+  <!-- 隐藏导演控制台：?director=1 或连点 Logo 5 次 -->
+  <aside id="director" hidden aria-label="导演控制台">
+    <strong>🎬 导演台</strong>
+    <div class="dir-row" role="group" aria-label="物理快进">
+      <button type="button" data-dspeed="1" aria-pressed="true">1x</button>
+      <button type="button" data-dspeed="5" aria-pressed="false">5x</button>
+      <button type="button" data-dspeed="20" aria-pressed="false">20x</button>
+    </div>
+    <button type="button" id="dir-safe" aria-pressed="false">9:16 竖屏安全框</button>
+    <button type="button" id="dir-clean" aria-pressed="false">纯净录屏(隐藏 UI)</button>
+    <small id="dir-info"></small>
+  </aside>
+  <button id="clean-restore" type="button" hidden aria-label="恢复界面"></button>
 
   <div id="hud">
     <!-- 比赛 HUD -->
@@ -39,7 +53,8 @@
     </button>
 
     <section id="spectate" class="panel race-only nature-only" aria-label="观赛镜头">
-      <button type="button" data-cam="mine" aria-pressed="true">跟踪我的鸭子</button>
+      <button type="button" data-cam="director" aria-pressed="true">🍉 吃瓜导播</button>
+      <button type="button" data-cam="mine" aria-pressed="false">跟踪我的鸭子</button>
       <button type="button" data-cam="first" aria-pressed="false">跟踪第 1 名</button>
       <button type="button" data-cam="pick" aria-pressed="false">点击切换鸭子</button>
       <span class="sep"></span>
@@ -56,7 +71,7 @@
       <path class="fill" d="M12 82 C54 66 54 24 12 8" pathLength="100" />
     </svg>
 
-    <button id="ctl-mode" class="panel race-only touch-only" type="button" aria-label="切换体感/滑屏操控">体感</button>
+    <button id="ctl-mode" class="panel race-only touch-only" type="button" aria-label="切换体感/触屏操控">体感</button>
     <button id="cast-btn" class="race-only touch-only" type="button" aria-label="释放技能" disabled>
       <span id="cast-icon">🚀</span><span id="cast-label">释放技能</span>
     </button>
@@ -79,7 +94,7 @@
     </footer>
 
     <!-- Live 3D 实时展示大厅：4 组精简悬浮组件 -->
-    <!-- 1. 左上角：立体 Logo + 全局静音 + 体感/滑屏切换 -->
+    <!-- 1. 左上角：立体 Logo + 全局静音 + 体感/触屏切换 -->
     <header id="lobby-tl" class="menu-only">
       <div id="lobby-logo">
         <span class="logo-badge" aria-hidden="true">
@@ -109,7 +124,7 @@
             <line x1="16" y1="9" x2="22" y2="15" />
           </svg>
         </button>
-        <button id="lobby-ctl-mode" class="glass-btn chip-btn" type="button" data-mode="gyro" aria-label="切换体感或滑屏操控">
+        <button id="lobby-ctl-mode" class="glass-btn chip-btn" type="button" data-mode="gyro" aria-label="切换体感或触屏操控">
           <svg class="icon-gyro" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <rect x="6" y="3" width="12" height="18" rx="3" />
             <line x1="11" y1="17" x2="13" y2="17" />
@@ -208,6 +223,7 @@
       <div class="drawer-body">
         <div class="picker"><b>造型</b><div id="model-picker"></div></div>
         <div class="picker"><b>赛程</b><div id="course-picker"></div></div>
+        <div class="picker"><b>数量</b><div id="count-picker"></div></div>
 
         <div class="tabs" role="tablist">
           <button type="button" role="tab" data-tab="special">✨ 特别限定</button>

@@ -1,6 +1,6 @@
 // 动态障碍的画面：水怪巢穴与警示圈/水下暗影、深渊触手群与浪花环、间歇水柱
 import * as THREE from 'three';
-import { MONSTER, GEYSER } from './config.js';
+import { MONSTER, GEYSER, RACE } from './config.js';
 import { getWaveHeight } from './Track.js';
 import { SHAPE } from './Particles.js';
 import { Tentacle } from './Tentacle.js';
@@ -112,11 +112,13 @@ export class HazardsView {
         decalMaterial(
           { uTime: { value: 0 }, uAlert: { value: 0 } },
           `float edge = smoothstep(0.86, 0.9, r) * (1.0 - smoothstep(0.97, 1.0, r));
-           float dash = step(0.35, fract(a * 3.0 + uTime * 1.6));
-           float pulse = smoothstep(0.8, 1.0, sin(r * 12.0 - uTime * 11.0)) * (1.0 - r);
-           float blink = 0.65 + 0.35 * sin(uTime * 16.0);
-           vec3 color = mix(vec3(1.0, 0.12, 0.35), vec3(1.0, 0.85, 0.2), edge * dash);
-           gl_FragColor = vec4(color, uAlert * max(edge * (0.85 + 0.15 * blink), (pulse * 0.8 + 0.18) * blink));`
+           float dash = step(0.3, fract(a * 4.0 + uTime * 1.2));
+           float pulse = smoothstep(0.8, 1.0, sin(r * 10.0 - uTime * 9.0)) * (1.0 - r);
+           float blink = 0.7 + 0.3 * sin(uTime * 14.0);
+           // 暗红色圆形预警区：实心暗红底 + 亮红虚线外环 + 向外扩散的波纹
+           vec3 color = mix(vec3(0.42, 0.0, 0.03), vec3(1.0, 0.16, 0.1), max(edge * dash, pulse * 0.6));
+           float body = 0.42 + 0.1 * (1.0 - r);
+           gl_FragColor = vec4(color, uAlert * max(body * blink, edge * (0.9 + 0.1 * blink)));`
         )
       );
       warning.renderOrder = 3;
@@ -189,12 +191,34 @@ export class HazardsView {
   }
 
   update(dt, time, race, particles, focusS) {
-    const { monsters, geysers } = race.hazards;
+    // 只挑镜头附近的水怪/水柱占用视图池(超长赛程有上百个)；已占用的视图保持绑定，避免动画跳变
+    const hz = race.hazards;
+    const monsters = hz.near(hz.monsters, focusS - VIEW - 30, focusS + VIEW + 30);
+    const geysers = hz.near(hz.geysers, focusS - VIEW - 30, focusS + VIEW + 30);
+    this.#assign(this.lairs, monsters);
+    this.#assign(this.geysers, geysers);
     this.columnTime.value = time;
     this.foamMaterial.uniforms.uTime.value = time;
     this.churnTime.value = time;
-    this.lairs.forEach((view, i) => this.#lair(view, monsters[i], dt, time, particles, focusS));
-    this.geysers.forEach((view, i) => this.#geyser(view, geysers[i], dt, time, particles, focusS));
+    this.lairs.forEach((view) => this.#lair(view, view.owner, dt, time, particles, focusS));
+    this.geysers.forEach((view) => this.#geyser(view, view.owner, dt, time, particles, focusS));
+  }
+
+  #assign(views, items) {
+    const wanted = new Set(items);
+    const owned = new Set();
+    for (const view of views) {
+      if (view.owner && !wanted.has(view.owner)) view.owner = null;
+      if (view.owner) owned.add(view.owner);
+    }
+    for (const item of items) {
+      if (owned.has(item)) continue;
+      const free = views.find((v) => !v.owner);
+      if (!free) break;
+      free.owner = item;
+      free.state = null;
+      owned.add(item);
+    }
   }
 
   #geyser(view, g, dt, time, particles, focusS) {
@@ -260,7 +284,7 @@ export class HazardsView {
       view.warning.material.uniforms.uAlert.value = 1;
     }
     // 暗影：警示期由小到大渐显，破水后随触手缩回而消散
-    const dread = warning ? smooth(clamp01(m.t / MONSTER.warn)) : this.#presence(m);
+    const dread = warning ? smooth(clamp01(m.t / m.warnTime)) : this.#presence(m);
     view.shadow.visible = dread > 0.01;
     if (view.shadow.visible) {
       const grow = 0.45 + 0.55 * dread;
@@ -306,7 +330,7 @@ export class HazardsView {
   // 缠腰姿态：破水 → S 型上探 → 绕鸭身一圈多，控制点按鸭子当前的姿态变换
   #grab(out, base, duck, time) {
     const { point, turn } = this;
-    const size = duck.size;
+    const size = duck.size * RACE.visualScale;
     turn.setFromEuler(this.euler.set(duck.pitch, duck.yaw, duck.roll));
     const pivot = duck.flip ? 0.75 * size : 0;
     const toWorld = (target, x, y, z) => {
@@ -387,7 +411,7 @@ export class HazardsView {
     this.#place(view, 0, control, base.y, dt, time, particles, squeeze);
 
     MINIONS.forEach((spec, n) => {
-      const at = this.track.toWorld(view.anchorS + spec.s, THREE.MathUtils.clamp(view.anchorL + spec.l, -6, 6), this.point, 0);
+      const at = this.track.toWorld(view.anchorS + spec.s, THREE.MathUtils.clamp(view.anchorL + spec.l, -this.track.halfWidth + 0.4, this.track.halfWidth - 0.4), this.point, 0);
       at.y = getWaveHeight(at.x, at.z, time);
       const level = at.y;
       const points = view.control[n + 1];

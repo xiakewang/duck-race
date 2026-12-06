@@ -1,6 +1,7 @@
+import { gfx } from './gfx.js';
 import * as THREE from 'three';
 import './style.css';
-import { PLAYER, ITEMS, MONSTER, RACE, COURSE, DAILY, setCourse, applyUrlOverrides } from './config.js';
+import { PLAYER, ITEMS, MONSTER, RACE, COURSE, COURSES, DAILY, setCourse, applyUrlOverrides } from './config.js';
 import { seedRandom } from './rng.js';
 import { Extras } from './UiExtras.js';
 import { TouchControls } from './Controls.js';
@@ -34,12 +35,16 @@ const models = await loadDuckModels((done, total) => (loading.textContent = `鸭
 });
 
 const isTouch = matchMedia('(pointer: coarse)').matches;
-const maxPixelRatio = Math.min(window.devicePixelRatio || 1, isTouch ? 1.5 : 2);
+// 高分屏手机也用原生清晰度，上限 2(3 倍屏渲染 9 倍像素会过载发烫)；帧率持续偏低时由 adaptResolution 自动降档
+const capRatio = () => Math.min(window.devicePixelRatio || 1, 2);
+let maxPixelRatio = capRatio();
 let pixelRatio = maxPixelRatio;
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(pixelRatio);
-renderer.toneMapping = THREE.NeutralToneMapping;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.NeutralToneMapping; // 柔和且不偏色，保住鸭身黄/漆面高光层次
+gfx.aniso = Math.min(4, renderer.capabilities.getMaxAnisotropy());
 renderer.toneMappingExposure = 1.0;
 document.getElementById('app').appendChild(renderer.domElement);
 
@@ -68,7 +73,10 @@ let mode = 'menu'; // menu → countdown → race → finished
 let countdown = 0;
 let countdownLabel = '';
 let speed = 1; // 观赛倍速(仅自动场)
-let spectate = 'mine'; // mine | first | pick
+let spectate = 'director'; // director(吃瓜导播) | mine | first | pick
+let cut = null; // 高光特写：{ duck, until }
+let savedCount = null; // 进入每日赛前的鸭子数量
+let simStepsWindow = { steps: 0, since: performance.now(), rate: 1 }; // 实际快进倍率统计
 let finishWait = 0; // 自动场里玩家冲线后等几秒再弹结算
 let savedCourse = null; // 进入每日赛前的赛程，退出时还原
 const auto = () => race.nature || Boolean(race.daily);
@@ -117,6 +125,11 @@ const ui = new UI({
   onStart() {
     if (mode !== 'menu') return;
     document.activeElement?.blur();
+    // 超长赛程只能自然漂流(几十分钟~一个多小时，没法手动玩)
+    if (COURSE.ultra) {
+      startNature();
+      return;
+    }
     if (PLAYER.nature || race.nature) {
       PLAYER.nature = false;
       race.nature = false;
@@ -129,14 +142,10 @@ const ui = new UI({
     beginCountdown();
   },
   onNatureStart() {
-    if (mode !== 'menu') return;
-    document.activeElement?.blur();
-    PLAYER.nature = true;
-    race.nature = true;
-    extras.setNature(true);
-    rebuildRace();
-    requestLandscapeFullscreen();
-    beginCountdown();
+    startNature();
+  },
+  onCount(n) {
+    if (mode === 'menu') applyCourse(COURSE.key, n);
   },
   onRestart() {
     ui.clearInk();
@@ -193,19 +202,14 @@ const ui = new UI({
     effects.reset();
   },
   onCourse(key) {
-    // 换赛程：重建中心线 → 重新生成机关/道具箱 → 重建河道网格
-    setCourse(key);
-    track.rebuild();
-    race.reset();
-    river.rebuild();
-    ducks.reset(race.ducks);
-    effects.reset();
-    ui.clearRoll();
-    ui.clearInk();
-    ui.update(race);
-    rig.update(race.player, mode, time, 0, true);
-    race.setupPartner();
-    ducks.relabel(race.ducks[1]);
+    // 超长赛程：自动切到自然漂流模式
+    if (COURSES[key]?.ultra && !race.nature) {
+      PLAYER.nature = true;
+      race.nature = true;
+      extras.setNature(true);
+      ui.toast('超长赛程仅自然漂流：全员自动漂流，可开导播/快进');
+    }
+    applyCourse(key);
   },
   onName(value) {
     PLAYER.name = value.trim() || '我';
@@ -244,7 +248,7 @@ const ui = new UI({
 });
 
 const updateCtlButtons = (m) => {
-  const label = m === 'gyro' ? '体感' : '滑屏';
+  const label = m === 'gyro' ? '体感' : '触屏';
   const raceBtn = document.getElementById('ctl-mode');
   if (raceBtn) {
     raceBtn.dataset.mode = m;
@@ -265,11 +269,17 @@ const controls = new TouchControls({
 updateCtlButtons('gyro');
 const toggleCtlMode = async () => {
   const ok = await controls.toggle();
-  if (ok) ui.toast(controls.mode === 'gyro' ? '体感转向：左右倾斜手机' : '滑屏转向：按住左/右半屏');
+  if (ok) ui.toast(controls.mode === 'gyro' ? '体感转向：左右倾斜手机' : '触屏转向：长按左/右半屏');
 };
 document.getElementById('ctl-mode').addEventListener('click', toggleCtlMode);
 document.getElementById('lobby-ctl-mode').addEventListener('click', toggleCtlMode);
-document.getElementById('cast-btn').addEventListener('click', () => {
+// 点技能键的事件不能冒泡到画布/其他层，否则会被当成按右半屏转向
+const castBtn = document.getElementById('cast-btn');
+for (const type of ['pointerdown', 'pointerup', 'touchstart', 'touchend', 'touchmove', 'mousedown']) {
+  castBtn.addEventListener(type, (e) => e.stopPropagation(), { passive: true });
+}
+castBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
   const key = ui.castKey();
   if (key) ui.press(key);
 });
@@ -334,9 +344,10 @@ canvas.addEventListener('pointerdown', (e) => {
     hitSphere.center.copy(duck.position).y += 0.8;
     if (raycaster.ray.intersectsSphere(hitSphere)) duck.spring.trigger(3.2);
   }
-  // 触屏：体感模式下屏幕不管转向；滑屏模式按住左/右半屏转向
-  if (touchOn && (e.pointerType !== 'mouse' || forceTouch)) {
-    if (controls.pointerDown(e)) canvas.setPointerCapture(e.pointerId);
+  // 触屏：体感模式下屏幕不管转向；触屏模式按住左/右半屏转向
+  if (touchOn) {
+    // 真实触摸由 Controls 的 touchstart(touch.identifier)处理；桌面 ?touch=1 用鼠标模拟
+    if (e.pointerType === 'mouse' && controls.pointerDown(e)) canvas.setPointerCapture(e.pointerId);
     return;
   }
   if (drag) return;
@@ -410,6 +421,13 @@ addEventListener('blur', () => {
 });
 
 function resize() {
+  // 缩放/横竖屏切换时 devicePixelRatio 可能变化：同步上限，当前档位不超过上限
+  const cap = capRatio();
+  if (cap !== maxPixelRatio) {
+    maxPixelRatio = cap;
+    pixelRatio = Math.min(pixelRatio, cap);
+  }
+  renderer.setPixelRatio(pixelRatio);
   renderer.setSize(innerWidth, innerHeight);
   rig.resize(innerWidth, innerHeight);
   syncDrawerOffset();
@@ -462,7 +480,9 @@ function rebuildRace() {
 }
 
 function resetSpectate() {
-  spectate = 'mine';
+  spectate = 'director';
+  cut = null;
+  rig.setCloseup(false);
   speed = 1;
   race.focus = null;
   extras?.resetSpectate();
@@ -470,9 +490,37 @@ function resetSpectate() {
 
 function leaveDaily() {
   race.daily = null;
-  if (savedCourse) setCourse(savedCourse);
+  if (savedCourse) setCourse(savedCourse, savedCount ?? RACE.duckCount);
   savedCourse = null;
+  savedCount = null;
   track.rebuild();
+}
+
+// 换赛程/鸭子数量：重建中心线 → 重新生成机关/道具箱 → 重置河道分段与鸭群
+function applyCourse(key, count = RACE.duckCount) {
+  setCourse(key, count);
+  track.rebuild();
+  race.reset();
+  river.rebuild();
+  ducks.reset(race.ducks);
+  effects.reset();
+  ui.clearRoll();
+  ui.clearInk();
+  ui.update(race);
+  rig.update(race.player, mode, time, 0, true);
+  race.setupPartner();
+  ducks.relabel(race.ducks[1]);
+}
+
+function startNature() {
+  if (mode !== 'menu') return;
+  document.activeElement?.blur();
+  PLAYER.nature = true;
+  race.nature = true;
+  extras.setNature(true);
+  rebuildRace();
+  requestLandscapeFullscreen();
+  beginCountdown();
 }
 
 async function startDaily(simulated) {
@@ -485,9 +533,10 @@ async function startDaily(simulated) {
   const entries = await loadEntries(status.raceKey);
   if (mode !== 'menu') return;
   savedCourse = COURSE.key;
+  savedCount = RACE.duckCount;
   race.nature = false;
   race.daily = { seed: status.raceKey, entries };
-  setCourse(DAILY.course);
+  setCourse(DAILY.course, DAILY.rosterSize); // 全服赛固定 80 只，保证各端同一场比赛
   seedRandom(status.raceKey); // 赛道中心线也要用同一颗种子
   track.rebuild();
   race.reset();
@@ -498,10 +547,6 @@ async function startDaily(simulated) {
   ui.clearInk();
   extras.setNature(true);
   resetSpectate();
-  if (!entries.length) {
-    spectate = 'first';
-    extras.setCam('first');
-  }
   rig.update(race.view, mode, 0, 0, true);
   beginCountdown();
 }
@@ -521,6 +566,30 @@ function updateFocus() {
   }
   if (spectate === 'first') race.focus = race.ranking[0];
   else if (spectate === 'mine') race.focus = null;
+  else if (spectate === 'director') {
+    // 吃瓜导播：平时盯第 1 名，高光事件给 3 秒特写
+    if (cut && performance.now() >= cut.until) {
+      cut = null;
+      rig.setCloseup(false);
+    }
+    race.focus = cut ? cut.duck : race.ranking[0];
+  }
+}
+
+function cutTo(duck) {
+  if (!auto() || spectate !== 'director' || mode !== 'race') return;
+  const now = performance.now();
+  if (cut && now < cut.until - 600) return; // 上一个特写还没演完
+  cut = { duck, until: now + 3000 };
+  race.focus = duck;
+  rig.setCloseup(true);
+  river.update(time, duck.s, true);
+  rig.update(duck, 'race', time, 0, true);
+}
+
+function gossip(text, duck) {
+  ui.victim(`🍉 ${text}`, true);
+  if (duck) cutTo(duck);
 }
 
 function pickDuckAt(x, y) {
@@ -570,10 +639,18 @@ function finishAuto() {
   ui.showResult(rank, race.elapsed, board, awards);
 }
 
+// 只有视觉效果的事件：离镜头远(几百只鸭同场时每秒几十个)就不做粒子/抖动/气泡
+const VISUAL_ONLY = new Set(['crash', 'shock', 'splash', 'box', 'fence', 'ink', 'shockwave', 'zap', 'miniBoost', 'driftBreak', 'swapStart', 'swapDone', 'slam', 'geyserHit', 'quip', 'monsterWarn', 'item']);
+const involvesPlayer = (e) => [e.duck, e.from, e.a, e.b, e.target].includes(race.player) || e.player || e.targets?.includes(race.player);
+
 function handle(event) {
   const { player } = race;
   const view = race.view;
   const near = (duck) => Math.abs(duck.s - view.s) < 30;
+  if (VISUAL_ONLY.has(event.type) && !involvesPlayer(event)) {
+    const where = event.position ?? event.duck?.position ?? event.from?.position ?? event.a?.position;
+    if (where && where.distanceToSquared(view.position) > 90 * 90) return;
+  }
   switch (event.type) {
     case 'crash':
       effects.splash(event.position, 36, 1.1);
@@ -634,7 +711,13 @@ function handle(event) {
       effects.burst(event.duck);
       if (event.duck === player) {
         rig.shake(0.3);
-        ui.toast(event.level === 2 ? '🔥 火焰喷射！' : '出弯小喷！');
+        ui.toast(event.level === 3 ? '💜 紫火爆发！' : event.level === 2 ? '🔥 橙火喷射！' : '出弯小喷！');
+      }
+      break;
+    case 'driftBreak':
+      if (event.duck === player) {
+        rig.shake(0.35);
+        ui.toast('撞墙！漂移蓄力清零');
       }
       break;
     case 'quip':
@@ -660,8 +743,18 @@ function handle(event) {
       if (player.rank <= MONSTER.leaderRanks && near(event.monster)) ui.toast('⚠️ 水怪出没！快躲开！');
       break;
     case 'monsterStrike':
-      if (near(event.duck)) rig.shake(event.duck === player ? 0.8 : 0.4);
-      if (event.duck === player) ui.toast('被水怪抓住啦！');
+      if (near(event.duck)) rig.shake(event.ducks.includes(player) ? 0.8 : 0.4);
+      if (event.ducks.includes(player)) ui.toast('被水怪抓住啦！');
+      if (event.count >= MONSTER.mass) {
+        // 一锅端：顶部横幅 + 高光特写(导播视角下镜头切过去)
+        ui.victim(`🍉 触手一锅端，一次性甩飞了 ${event.count} 只鸭子！`, true);
+        sadTrombone();
+        cutTo(event.duck);
+      } else if (auto()) gossip(`${event.duck.name} 被深渊触手卷走，当场表演凌空飞鸭！`, event.duck);
+      break;
+    case 'monsterThrow':
+      // 甩出去的瞬间每只鸭起一团水花(只给镜头附近的)
+      for (const d of event.ducks) if (near(d)) effects.splash(d.position, 26, 1.1);
       break;
     case 'slam':
       effects.splash(event.duck.position, 70, 1.6);
@@ -674,6 +767,13 @@ function handle(event) {
     case 'victim':
       ui.victim(`【天选大冤种】${event.duck.name} 发动乾坤换位，从第 ${event.from} 名反向逆袭至第 ${event.to} 名！`);
       sadTrombone();
+      cutTo(event.duck);
+      break;
+    case 'lastOvertake':
+      if (auto()) {
+        gossip(`终点前 100 米！${event.duck.name} 反超 ${event.from.name} 抢下第 1 名！`, event.duck);
+        ding();
+      }
       break;
     case 'playerFinish':
       if (auto()) {
@@ -711,6 +811,7 @@ function updateOverlay() {
 }
 
 const STEP = 1 / 60;
+let lastFocusS = 0;
 let accumulator = 0;
 let time = 0;
 let uiTimer = 0;
@@ -737,9 +838,13 @@ const extras = new Extras({
   onAuto: (on) => (race.autoItems = on),
   onCam(kind) {
     spectate = kind;
+    if (kind !== 'director') {
+      cut = null;
+      rig.setCloseup(false);
+    }
     if (kind === 'mine') race.focus = null;
   },
-  onSpeed: (value) => (speed = value),
+  onSpeed: (value) => setSpeed(value),
   onDaily: {
     async join() {
       const status = dailyStatus();
@@ -756,6 +861,57 @@ race.nature = PLAYER.nature;
 if (PLAYER.nature) rebuildRace();
 document.querySelector('[data-tab="diy"]').addEventListener('click', () => extras.equip());
 setInterval(() => mode === 'menu' && extras.tickDaily(), 1000);
+
+/* ---------------- 导演控制台(隐藏)：?director=1 或 5 连击 Logo ---------------- */
+
+const directorEl = document.getElementById('director');
+function setSpeed(value) {
+  speed = value;
+  directorEl.querySelectorAll('[data-dspeed]').forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.dspeed) === value)));
+  document.querySelectorAll('#spectate [data-speed]').forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.speed) === value)));
+}
+function directorInfo() {
+  if (directorEl.hidden) return;
+  document.getElementById('dir-info').textContent = `实际快进 ${simStepsWindow.rate.toFixed(1)}x · 鸭 ${race.ducks.length} · 河道分段 ${river.chunks.size} 块 · 赛程 ${(RACE.finishS - RACE.startS).toLocaleString()} m`;
+}
+function showDirector() {
+  directorEl.hidden = false;
+  directorInfo();
+}
+directorEl.querySelectorAll('[data-dspeed]').forEach((b) => b.addEventListener('click', () => setSpeed(Number(b.dataset.dspeed))));
+const safeBtn = document.getElementById('dir-safe');
+safeBtn.addEventListener('click', () => {
+  const on = safeBtn.getAttribute('aria-pressed') !== 'true';
+  safeBtn.setAttribute('aria-pressed', String(on));
+  document.getElementById('safe-frame').hidden = !on;
+  rig.setAerial(on); // 竖屏取景：自动拉高俯视
+});
+const cleanBtn = document.getElementById('dir-clean');
+const restore = document.getElementById('clean-restore');
+const setClean = (on) => {
+  document.body.classList.toggle('clean-ui', on);
+  cleanBtn.setAttribute('aria-pressed', String(on));
+  restore.hidden = !on;
+};
+cleanBtn.addEventListener('click', () => setClean(true));
+restore.addEventListener('click', () => setClean(false));
+addEventListener('keydown', (e) => {
+  if (e.code === 'KeyH' && document.body.classList.contains('clean-ui')) setClean(false);
+});
+if (new URLSearchParams(location.search).get('director') === '1') showDirector();
+// 连续快速点击左上角 Logo 5 次(每次间隔 < 0.6 s)
+let logoClicks = 0;
+let logoTimer = 0;
+document.getElementById('lobby-logo').addEventListener('click', () => {
+  logoClicks++;
+  clearTimeout(logoTimer);
+  logoTimer = setTimeout(() => (logoClicks = 0), 600);
+  if (logoClicks >= 5) {
+    logoClicks = 0;
+    showDirector();
+    ui.toast('🎬 导演控制台已开启');
+  }
+});
 
 ducks.reset(race.ducks);
 loading.remove();
@@ -788,13 +944,31 @@ function tick(now) {
 
   controls.update(dt, mode === 'race' && !auto());
 
-  // 固定步长模拟，弹簧与碰撞在低帧率下也稳定
+  // 固定步长模拟，弹簧与碰撞在低帧率下也稳定。快进 = 每帧多跑几步(步长不变，不会穿模)；
+  // 单帧模拟预算有限：几百只鸭 20x 时跑不满就按预算降速，不拖垮渲染帧率
   accumulator += dt * speed;
+  const simStart = performance.now();
+  const budget = speed > 1 ? 10 : 22;
+  let ran = 0;
   while (accumulator >= STEP) {
     time += STEP;
     race.step(STEP, time);
     accumulator -= STEP;
+    ran++;
+    if (ran >= 4 && performance.now() - simStart > budget) {
+      accumulator = Math.min(accumulator, STEP * 2);
+      break;
+    }
   }
+  simStepsWindow.steps += ran;
+  if (now - simStepsWindow.since > 1000) {
+    simStepsWindow.rate = simStepsWindow.steps / 60 / ((now - simStepsWindow.since) / 1000);
+    simStepsWindow.steps = 0;
+    simStepsWindow.since = now;
+    directorInfo();
+  }
+  // 视觉姿态(水面起伏/倾斜)每渲染帧只给镜头附近的鸭算一次
+  race.updateTransforms(time, dt, race.view.s);
 
   for (const event of race.events.splice(0)) handle(event);
   updateFocus();
@@ -809,9 +983,12 @@ function tick(now) {
   }
 
   const inMenu = mode === 'menu';
-  river.update(time, race.view.s);
-  rig.update(race.view, inMenu ? 'menu' : mode === 'countdown' ? 'countdown' : 'race', time, dt);
-  boxes.update(time, race.boxes, race.view.s);
+  const focus = race.view;
+  const jumped = Math.abs(focus.s - lastFocusS) > 120; // 镜头切到远处：河道分段立刻补齐，镜头直接跳过去
+  lastFocusS = focus.s;
+  river.update(time, focus.s, jumped);
+  rig.update(focus, inMenu ? 'menu' : mode === 'countdown' ? 'countdown' : 'race', time, dt, jumped);
+  boxes.update(time, race.boxes, focus.s);
   effects.update(dt, time, race, renderer.domElement.height, inMenu);
   ducks.sync(race.ducks, rig.camera, inMenu ? race.player.position : null, time, dt);
   renderer.render(scene, rig.camera);
@@ -820,4 +997,4 @@ function tick(now) {
 }
 renderer.setAnimationLoop(tick);
 
-if (import.meta.env.DEV) window.__game = { controls, race, renderer, scene, rig, river, ducks, effects, ui, extras, startDaily, get mode() { return mode; } };
+if (import.meta.env.DEV) window.__game = { setSpeed, controls, race, renderer, scene, rig, river, ducks, effects, ui, extras, startDaily, get mode() { return mode; } };

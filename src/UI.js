@@ -1,5 +1,5 @@
 // DOM 界面层
-import { SKINS, SKIN_GROUPS, FINISHES, ACCESSORIES, MODEL_OPTIONS, ITEMS, PLAYER, SKILLS, RACE, DRIFT, COURSES, COURSE } from './config.js';
+import { DUCK_COUNTS, SKINS, SKIN_GROUPS, FINISHES, ACCESSORIES, MODEL_OPTIONS, ITEMS, PLAYER, SKILLS, RACE, DRIFT, COURSES, COURSE } from './config.js';
 import { Scroller } from './Scroller.js';
 
 const $ = (id) => document.getElementById(id);
@@ -8,7 +8,7 @@ const STAMPS_OWNED = 5; // 占位数据
 const pickKeys = (dictionary, keys) => Object.fromEntries(keys.map((k) => [k, dictionary[k]]));
 
 export class UI {
-  constructor({ onStart, onNatureStart, onRestart, onTurbo, onShock, onItem, onDrift, onLookChange, onName, onRandomName, onCourse, onDrawerToggle, onMuteToggle }) {
+  constructor({ onCount, onStart, onNatureStart, onRestart, onTurbo, onShock, onItem, onDrift, onLookChange, onName, onRandomName, onCourse, onDrawerToggle, onMuteToggle }) {
     this.onDrawerToggle = onDrawerToggle;
     this.drawerOpen = false;
     this.scrollers = [];
@@ -29,7 +29,7 @@ export class UI {
     $('stamp-count').textContent = `(${STAMPS_OWNED}/${STAMP_COLORS.length})`;
     $('stamps').addEventListener('click', () => this.toast('7色集邮即将开放'));
 
-    this.#buildMenu(onLookChange, onName, onCourse);
+    this.#buildMenu(onLookChange, onName, onCourse, onCount);
     $('start-btn').addEventListener('click', onStart);
     $('nature-start-btn').addEventListener('click', () => onNatureStart?.());
     $('again-btn').addEventListener('click', onRestart);
@@ -106,7 +106,7 @@ export class UI {
     button.addEventListener('lostpointercapture', end);
   }
 
-  #buildMenu(onChange, onName, onCourse) {
+  #buildMenu(onChange, onName, onCourse, onCount) {
     const groups = [];
     const scrollers = this.scrollers;
     // picked(key) 判断是否选中；pick(key) 修改 PLAYER
@@ -145,10 +145,15 @@ export class UI {
 
     row('model-picker', MODEL_OPTIONS, (k) => PLAYER.model === k, (k) => (PLAYER.model = k));
     // 赛程：短途 / 标准(默认) / 马拉松，切换后重新生成赛道与机关分布
-    const courses = Object.fromEntries(Object.entries(COURSES).filter(([, c]) => !c.hidden).map(([k, c]) => [k, { label: `${c.label} ${c.length} m` }]));
+    const courses = Object.fromEntries(Object.entries(COURSES).filter(([, c]) => !c.hidden).map(([k, c]) => [k, { label: c.ultra ? c.label : `${c.label} ${c.length} m` }]));
     row('course-picker', courses, (k) => COURSE.key === k, (k) => {
       if (COURSE.key === k) return;
       onCourse(k);
+    });
+    // 鸭子数量：自然观赛可到 500 只(只有镜头近处渲染尾流和昵称牌)
+    const counts = Object.fromEntries(DUCK_COUNTS.map((n) => [n, { label: `${n} 只` }]));
+    row('count-picker', counts, (k) => RACE.duckCount === Number(k), (k) => {
+      if (RACE.duckCount !== Number(k)) onCount(Number(k));
     });
     skinRow('special-picker', SKIN_GROUPS.special);
     skinRow('couple-picker', SKIN_GROUPS.couple);
@@ -234,6 +239,7 @@ export class UI {
       li.classList.toggle('me', duck.isPlayer);
     });
     const p = race.player;
+    $('total').textContent = race.ducks.length;
     $('my-rank').textContent = p.finishRank || race.rankOf(p);
     const v = race.view;
     const progress = Math.min(1, Math.max(0, (v.s - RACE.startS) / (RACE.finishS - RACE.startS)));
@@ -318,12 +324,13 @@ export class UI {
       this.arc.style.display = 'none';
       return;
     }
-    const ratio = Math.min(1, state.charge / DRIFT.charge2);
+    const ratio = Math.min(1, state.charge / DRIFT.charge3);
     this.arc.style.display = 'block';
     this.arc.style.transform = `translate(${state.x}px, ${state.y}px) scaleX(${state.side})`;
     this.arcFill.style.strokeDasharray = `${ratio * 100} 100`;
     this.arc.classList.toggle('full', state.charge >= DRIFT.charge);
     this.arc.classList.toggle('max', state.charge >= DRIFT.charge2);
+    this.arc.classList.toggle('purple', state.charge >= DRIFT.charge3);
   }
 
   // 冲刺提示横幅
@@ -412,8 +419,9 @@ export class UI {
   }
 
   // 顶部大冤种播报
-  victim(text) {
+  victim(text, gossip = false) {
     const el = $('victim');
+    el.classList.toggle('gossip', gossip);
     el.textContent = text;
     el.classList.remove('show');
     void el.offsetWidth;

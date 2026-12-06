@@ -210,16 +210,20 @@ export const MONSTER = {
   lairs: [0.4, 0.78],  // 巢穴位置(起点到终点的比例)，由赛程配置覆盖
   maxLairs: 5,         // 视图池大小
   leaderRanks: 3,      // 只抓前几名
-  radiusS: 7,          // 抓取范围：沿河半长
-  radiusL: 3.2,        // 抓取范围：横向半宽(河道半宽 6.5，贴边可躲开)
-  warn: 1.0,           // 破水前警示时长
+  radiusS: 6.5,        // 抓取范围：圆形半径(较旧版放大 20%，河道半宽 9.4，左/中/右多点位)；圈内所有鸭子一起被抓
+  radiusL: 6.5,
+  warn: 1.2,           // 暗红圆形预警时长
+  warnFast: 0.85,      // 领跑者/鸭群扎堆经过时加快的预警时长
+  cluster: 3,          // 这么多只鸭扎堆经过就算鸭群
+  density: 200,        // 平均每隔多少米一个巢穴(旧版约 450 m)
   rise: 0.25,
-  hold: 0.7,
+  hold: 0.8,           // 卷起滞空时长
   liftHeight: 5.5,
-  flight: 1.1,         // 甩飞时长
-  flightArc: 4.5,
-  throwBack: [20, 30], // 向后甩飞距离(米)
-  cooldown: 8
+  flight: 1.5,         // 甩飞时长
+  flightArc: 5.5,
+  throwBack: [50, 80], // 向赛道后方甩飞距离(米)
+  mass: 3,             // 一次抓到这么多只就触发高光特写 + 横幅
+  cooldown: 3.5        // 攻击后重新亮起红圈的间隔
 };
 
 // 间歇冲天水柱
@@ -246,10 +250,11 @@ export const ITEMS = {
   swap: { label: '乾坤换位', icon: '🔄' }
 };
 
-// 漂移：蓄力满 0.8 s 蓝火花、1.6 s 橙红火焰，松开按段位获得 +35% 起的小喷
-export const DRIFT = { charge: 0.8, charge2: 1.6, boost: 1.2, boost2: 1.7, multiplier: 1.35, multiplier2: 1.5, lean: 0.44, steer: 11.5, spray: 2 };
+// 漂移三段蓄力：0.7 s 蓝火、1.4 s 橙火、2.2 s 紫火；松开后分别 +15%/0.8 s、+28%/1.3 s、+42%/1.8 s，加成随剩余时间线性衰减；
+// grip 同向抓地加成、residual 弯外残留离心力、guide 向弯心的引导力、hitCut 喷射中撞鸭子削掉的加成比例
+export const DRIFT = { charge: 0.7, charge2: 1.4, charge3: 2.2, boost: 0.8, boost2: 1.3, boost3: 1.8, multiplier: 1.15, multiplier2: 1.28, multiplier3: 1.42, grip: 1.3, residual: 0.1, guide: 0.25, hitCut: 0.6, lean: 0.44, steer: 7.4, damp: 5.5, maxSlip: 0.46, spray: 2 }; // steer 较旧版(11.5)降 35%；damp 平滑插值；maxSlip 最大侧滑角(弧度≈26°)
 // 手感：普通转向在急弯里被削弱，高速时离心力把鸭子甩向弯外
-export const HANDLING = { steerSpeed: 8, bendCurve: 0.014, bendSteerLoss: 0.5, centrifugal: 0.3, fenceSlow: 0.88, fenceSparkSpeed: 3.5 };
+export const HANDLING = { steerSpeed: 8, bendCurve: 0.014, bendSteerLoss: 0.5, centrifugal: 0.55, outerSlow: 0.9, fenceSlow: 0.88, fenceSparkSpeed: 3.5 };
 // 移动端体感：5° 死区、倾角 >22° 且速度够时自动漂移、约 32° 打满转向
 export const GYRO = { deadzone: 5, driftTilt: 22, fullLock: 32, minSpeed: 12 };
 export const COUPLE = { range: 6, multiplier: 1.05, name: '我的CP' };
@@ -307,14 +312,15 @@ export const AI_ACCESSORY_CHANCE = {
 
 export const RACE = {
   duckCount: 80,         // 建议 60~100
-  halfWidth: 6.5,        // 河道半宽
+  halfWidth: 9.4,        // 河道半宽(较旧版 6.5 加宽约 45%)
   startS: 30,            // 起跑线(沿河道的弧长)
   finishS: 2230,         // 终点线(随赛程改写)
   totalLength: 2317,     // 河道总长(终点后留缓冲水域)
-  duckRadius: 0.62,
+  duckRadius: 0.62,       // 物理碰撞半径：不随视觉放大，保证过弯侧滑空间
+  visualScale: 1.38,      // 鸭子视觉模型放大倍数(只影响渲染/标签/粒子挂点)
   draft: 0.18,           // 吃水深度(鸭高 1.5 的 12%)
-  playerPace: 26,        // 基础流速(米/秒)：标准 2200 m 约 70 秒
-  aiPace: [25, 29],
+  playerPace: 17.7,        // 基础流速(米/秒)：较旧版整体下调约 30%，标准 3000 m 约 2 分 ~ 2 分 20 秒
+  aiPace: [17, 19.5],
   whirlpools: 18,
   rapids: 22,
   patrols: [],           // 横向巡逻大漩涡的位置
@@ -328,23 +334,33 @@ export const RACE = {
 // 赛程：长度(米)。默认标准 2200 m，约 60~75 秒
 export const COURSES = {
   short: { label: '短途', length: 1200 },
-  standard: { label: '标准', length: 2200 },
-  marathon: { label: '马拉松', length: 3600 },
+  standard: { label: '标准', length: 3000 },
+  marathon: { label: '马拉松', length: 6000 },
+  // 超长自然漂流：河道按需分段生成/回收，往返折叠式赛道把坐标限制在 ±5 km 内
+  ultra50: { label: '50 km 超长', length: 50000, ultra: true },
+  ultra100: { label: '100 km 超长', length: 100000, ultra: true },
   // 每日全服赛专用赛道：3200 m，漩涡/触手/道具箱更密(不出现在赛程胶囊里)
-  daily: { label: '每日全服', length: 3200, dense: true, hidden: true, paceScale: 0.86 }
+  daily: { label: '每日全服', length: 3200, dense: true, hidden: true, paceScale: 1.1 }
 };
 
 // 每日全球大漂流：开闸时刻(UTC，预留多场制数组)；赛道固定 daily
 export const DAILY = { times: ['13:00'], course: 'daily', rosterSize: 80, namePool: 12 };
 // 赛道分段(占全程比例)：起跑宽阔段 → 连续 S 弯漂移段 → 深渊激流段 → 冲刺直道
 export const SEGMENTS = [0, 0.2, 0.55, 0.85, 1];
-export const COURSE = { key: 'standard' };
+export const COURSE = { key: 'standard', ultra: false };
+// 自然漂流的鸭子数量上限与可选档位(超长赛程可到 500 只)
+export const DUCK_MAX = 500;
+export const DUCK_COUNTS = [80, 150, 300, 500];
 
 // 按赛程重写 RACE / MONSTER 的长度相关参数
-export function setCourse(key) {
+export function setCourse(key, count = RACE.duckCount) {
   const course = COURSES[key] ?? COURSES.standard;
   COURSE.key = Object.hasOwn(COURSES, key) ? key : 'standard';
+  COURSE.ultra = Boolean(course.ultra);
   const L = course.length;
+  // 起跑格：8 列 × 1.4 m 一排，鸭子多时起跑线要往后挪，给出发区留够长度
+  RACE.duckCount = count;
+  RACE.startS = Math.max(30, Math.ceil(count / 8) * 1.4 + 14);
   const at = (k) => RACE.startS + L * k;
   RACE.finishS = RACE.startS + L;
   RACE.totalLength = RACE.finishS + 87;
@@ -356,8 +372,22 @@ export function setCourse(key) {
   RACE.density = course.dense ? 1.35 : 1;
   RACE.paceScale = course.paceScale ?? 1;
   RACE.boxSpacing = course.dense ? 70 : 90;
-  const lairs = Math.min(MONSTER.maxLairs, Math.max(2, Math.round((L * 0.3) / (course.dense ? 190 : 270))));
-  MONSTER.lairs = Array.from({ length: lairs }, (_, i) => 0.58 + (0.25 * (i + 0.5)) / lairs);
+  if (course.ultra) {
+    // 超长赛程：机关按“每 N 米一个”铺满全程(绝对位置)，视图池只渲染镜头附近的几个
+    RACE.patrols = [];
+    RACE.whirlpools = RACE.rapids = 0;
+    MONSTER.lairs = [];
+    MONSTER.lairEvery = 410;
+    GEYSER.count = [0, 0];
+    GEYSER.every = 320;
+    RACE.boxSpacing = 120;
+    return course;
+  }
+  MONSTER.lairEvery = 0;
+  GEYSER.every = 0;
+  // 巢穴铺满起跑段之后到冲刺段之前，平均每 ~200 m 一个(dense 赛程更密)
+  const lairs = Math.max(3, Math.round((L * 0.78) / (MONSTER.density * (course.dense ? 0.9 : 1))));
+  MONSTER.lairs = Array.from({ length: lairs }, (_, i) => 0.1 + (0.76 * (i + 0.5)) / lairs);
   GEYSER.count = [Math.max(3, Math.round(L / 480)), Math.min(GEYSER.max, Math.max(4, Math.round(L / 400)))];
   return course;
 }

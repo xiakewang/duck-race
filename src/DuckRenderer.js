@@ -2,7 +2,9 @@
 // 其余按 造型 × 轻量材质 实例化，颜色走 instanceColor
 import { proportionOf } from './Diy.js';
 import * as THREE from 'three';
-import { SKINS, ACCESSORIES, RACE } from './config.js';
+import { SKINS, ACCESSORIES, RACE, DUCK_MAX } from './config.js';
+
+const V = RACE.visualScale;
 import { MODEL_KEYS } from './DuckModels.js';
 import { LITE_KINDS, liteKind, accessoryMotion } from './DuckFactory.js';
 import { WakeField } from './River.js';
@@ -12,6 +14,8 @@ const HERO_SLOTS = 5; // 玩家 + 4(有 CP 时它占其中一个)
 const BUBBLE_TIME = 1.5;
 const LABEL_LIMIT = 8;
 const LABEL_RANGE = 24;
+const CULL_RANGE = 125;
+const WAKE_RANGE = 55; // 尾流只给镜头近处的鸭画
 
 const FONT = '600 34px system-ui, "PingFang SC", "Microsoft YaHei", sans-serif';
 
@@ -92,11 +96,11 @@ export class DuckRenderer {
 
     const white = new THREE.Color('#ffffff');
     const instanced = (geometry, material, tinted = false) => {
-      const mesh = new THREE.InstancedMesh(geometry, material, RACE.duckCount);
+      const mesh = new THREE.InstancedMesh(geometry, material, DUCK_MAX);
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       mesh.frustumCulled = false; // 逐只剔除在 sync() 里做
       // 首次编译前就建好 instanceColor，着色器才会带上实例颜色
-      if (tinted) for (let i = 0; i < RACE.duckCount; i++) mesh.setColorAt(i, white);
+      if (tinted) for (let i = 0; i < DUCK_MAX; i++) mesh.setColorAt(i, white);
       mesh.count = 0;
       scene.add(mesh);
       return mesh;
@@ -126,7 +130,7 @@ export class DuckRenderer {
       this.batches[model] = batch;
     }
 
-    this.wakes = new WakeField(scene, RACE.duckCount, time);
+    this.wakes = new WakeField(scene, DUCK_MAX, time);
     this.heroes = Array.from({ length: HERO_SLOTS }, () => {
       const group = factory.createHeroDuck();
       group.rotation.order = 'YXZ';
@@ -152,12 +156,9 @@ export class DuckRenderer {
   }
 
   reset(ducks) {
-    for (const label of this.labels) this.#disposeLabel(label);
-    this.labels = ducks.map((duck) => {
-      const label = makeLabel(duck);
-      this.scene.add(label);
-      return label;
-    });
+    for (const label of this.labels) if (label) this.#disposeLabel(label);
+    // 昵称牌按需创建：几百只鸭时只有镜头近处的才会做出来
+    this.labels = new Array(ducks.length).fill(null);
     for (const duck of this.bubbles.keys()) this.#hush(duck);
     this.heroSet.clear();
   }
@@ -171,10 +172,10 @@ export class DuckRenderer {
   // 昵称或 CP 身份变化后重做标签
   relabel(duck) {
     const old = this.labels[duck.id];
+    if (!old) return;
     if (old.userData.name === duck.name && old.userData.partner === duck.isPartner) return;
     this.#disposeLabel(old);
-    this.labels[duck.id] = makeLabel(duck);
-    this.scene.add(this.labels[duck.id]);
+    this.labels[duck.id] = null;
   }
 
   say(duck, text, force = false) {
@@ -212,7 +213,7 @@ export class DuckRenderer {
       const pop = Math.min(1, bubble.age * 9);
       const shrink = THREE.MathUtils.clamp(camera.position.distanceTo(duck.position) / 13, 0.65, 1.1);
       const k = shrink * (0.6 + 0.4 * pop);
-      sprite.position.set(duck.position.x, duck.position.y + 2.55 * duck.size + 0.1, duck.position.z);
+      sprite.position.set(duck.position.x, duck.position.y + 2.55 * duck.size * V + 0.1, duck.position.z);
       sprite.scale.set(sprite.userData.size.x * k, sprite.userData.size.y * k, 1);
     }
   }
@@ -234,14 +235,17 @@ export class DuckRenderer {
 
     this.visible.length = 0;
     for (const duck of ducks) {
-      this.labels[duck.id].visible = false;
+      const shown = this.labels[duck.id];
+      if (shown) shown.visible = false;
       if (menuFocus && !duck.isPlayer) {
         const dx = duck.position.x - menuFocus.x;
         const dz = duck.position.z - menuFocus.z;
         if (dx * dx + dz * dz < 36) continue;
       }
+      // 雾的终点是 118 m：更远的鸭根本看不见，不进入渲染
+      if (duck.position.distanceToSquared(camera.position) > CULL_RANGE * CULL_RANGE) continue;
       this.sphere.center.copy(duck.position).y += 0.8;
-      this.sphere.radius = 1.6 * duck.size;
+      this.sphere.radius = 1.6 * duck.size * V;
       if (this.frustum.intersectsSphere(this.sphere)) this.visible.push({ duck, score: 0 });
     }
     this.#pickHeroes(camera);
@@ -262,17 +266,17 @@ export class DuckRenderer {
       // 尾流：只跟航向走，不随打转旋转
       dummy.position.set(duck.position.x, 0, duck.position.z);
       dummy.rotation.set(0, duck.heading, 0);
-      dummy.scale.setScalar(duck.size);
+      dummy.scale.setScalar(duck.size * V);
       dummy.updateMatrix();
       const strength = menuFocus && duck.isPlayer ? 0.28 : THREE.MathUtils.clamp((duck.vs - 3) / 14, 0, 1) * (duck.turbo > 0 ? 1.5 : 0.8);
-      if (duck.lift < 0.4) this.wakes.push(dummy.matrix, strength, duck.isPlayer && !menuFocus);
+      if (duck.lift < 0.4 && (duck.isPlayer || duck.position.distanceToSquared(camera.position) < WAKE_RANGE * WAKE_RANGE)) this.wakes.push(dummy.matrix, strength, duck.isPlayer && !menuFocus);
 
       dummy.position.copy(duck.position);
       dummy.rotation.set(duck.pitch, duck.yaw, duck.roll);
       const { scaleXZ, scaleY } = duck.spring;
       // 起步瞬间的 Q 弹拉伸
       const stretch = duck.dash > 0 ? Math.sin(Math.PI * (1 - duck.dash / 0.35)) : 0;
-      const size = duck.size;
+      const size = duck.size * V;
       // DIY 体型比例(大头/胖墩)：整体缩放，挂件跟着一起缩，不会穿模
       const [px, py, pz] = duck.skin === 'diy' ? proportionOf() : UNIT;
       dummy.scale.set(scaleXZ * size * px * (1 - stretch * 0.14), scaleY * size * py * (1 - stretch * 0.16), scaleXZ * size * pz * (1 + stretch * 0.34));
@@ -317,9 +321,21 @@ export class DuckRenderer {
         }
       }
 
-      const label = this.labels[duck.id];
+      const closeSq = duck.position.distanceToSquared(camera.position);
+      if (!(duck.isPlayer || duck.isPartner) && closeSq > LABEL_RANGE * LABEL_RANGE * 1.2) continue; // 远处不做昵称牌
+      let label = this.labels[duck.id];
+      if (!label) {
+        label = this.labels[duck.id] = makeLabel(duck);
+        this.scene.add(label);
+      }
+      // 昵称改了(批量起名/DIY)：重做
+      if (label.userData.name !== duck.name) {
+        this.#disposeLabel(label);
+        label = this.labels[duck.id] = makeLabel(duck);
+        this.scene.add(label);
+      }
       const tall = duck.accessories.some((a) => ACCESSORIES[a].slot === 'head' || ACCESSORIES[a].slot === 'above');
-      label.position.set(duck.position.x, duck.position.y + (tall ? 2.1 : 1.8) * duck.size * (duck.skin === 'diy' ? proportionOf()[1] : 1), duck.position.z);
+      label.position.set(duck.position.x, duck.position.y + (tall ? 2.1 : 1.8) * duck.size * V * (duck.skin === 'diy' ? proportionOf()[1] : 1), duck.position.z);
       // 近处标签按距离缩小，避免糊脸
       const shrink = THREE.MathUtils.clamp(camera.position.distanceTo(label.position) / 14, 0.5, 1);
       label.scale.set(label.userData.size.x * shrink, label.userData.size.y * shrink, 1);

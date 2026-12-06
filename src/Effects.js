@@ -1,7 +1,9 @@
 // 特效：水花、涡轮/漂移/小喷尾流、震波环、滑溜肥皂、闪电链、换位光束与传送环、水怪与水柱、CP 爱心连线、特别皮肤尾流、风线
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { SKILLS, SKINS, DRIFT, SWAP } from './config.js';
+import { SKILLS, SKINS, DRIFT, SWAP, RACE } from './config.js';
+
+const V = RACE.visualScale;
 import { getWaveHeight } from './Track.js';
 import { Particles, SHAPE } from './Particles.js';
 import { emitTrail, trailKeyOf } from './SpecialSkins.js';
@@ -161,7 +163,7 @@ export class Effects {
       rings.forEach((ring, i) => {
         ring.position.y = i === 1 ? 0.25 : i * 0.55 + 0.35 + Math.sin(time * 9 + i) * 0.18;
         ring.rotation.set(i === 2 ? 0.28 : i === 0 ? -0.2 : 0, time * (i === 1 ? -6 : 8), 0);
-        ring.scale.setScalar(duck.size * (1.05 - i * 0.08));
+        ring.scale.setScalar(duck.size * V * (1.05 - i * 0.08));
         ring.material.opacity = fade * 0.9;
       });
       if (Math.random() < dt * 24) {
@@ -224,7 +226,7 @@ export class Effects {
     const oz = -sin * side;
     for (let i = 0; i < 26; i++) {
       const v = 3 + Math.random() * 6;
-      this.particles.emit(duck.position.x - cos * side * 0.55 * duck.size, duck.position.y + 0.4 + Math.random() * 0.4, duck.position.z + (sin * side) * 0.55 * duck.size, {
+      this.particles.emit(duck.position.x - cos * side * 0.55 * duck.size * V, duck.position.y + 0.4 + Math.random() * 0.4, duck.position.z + (sin * side) * 0.55 * duck.size * V, {
         color: pick(['#fff3a8', '#ffd23f', '#ff9a2e', '#ffffff']), shape: SHAPE.spark, size: 0.1 + Math.random() * 0.14, life: 0.35 + Math.random() * 0.3,
         vx: ox * v + sin * duck.vs * 0.7 + rand(2), vy: 1 + Math.random() * 3, vz: oz * v + cos * duck.vs * 0.7 + rand(2), gravity: 9
       });
@@ -290,7 +292,7 @@ export class Effects {
     const sin = Math.sin(duck.heading);
     const cos = Math.cos(duck.heading);
     for (let i = 0; i < 3; i++) {
-      const back = (0.8 + Math.random() * 0.2) * duck.size;
+      const back = (0.8 + Math.random() * 0.2) * duck.size * V;
       const speed = duck.vs * 0.45 + Math.random() * 3;
       this.#drop(
         duck.position.x - sin * back, duck.waterY + 0.15, duck.position.z - cos * back,
@@ -312,7 +314,7 @@ export class Effects {
     const side = -duck.drift; // 弯外侧。+l 方向的世界坐标是 (-cos, sin)
     const ox = -cos * side;
     const oz = sin * side;
-    const stage = duck.driftCharge >= DRIFT.charge2 ? 2 : duck.driftCharge >= DRIFT.charge ? 1 : 0;
+    const stage = duck.driftCharge >= DRIFT.charge3 ? 3 : duck.driftCharge >= DRIFT.charge2 ? 2 : duck.driftCharge >= DRIFT.charge ? 1 : 0;
     // 更宽的白色水花：扇面张得更开、数量翻倍
     for (let i = 0; i < 5 * DRIFT.spray; i++) {
       const fan = Math.random();
@@ -326,11 +328,18 @@ export class Effects {
       );
     }
     // 第一段(0.8 s)：鸭尾蓝色火花；第二段(1.6 s)：橙红火焰
-    const tail = { x: duck.position.x - sin * 0.95 * duck.size, z: duck.position.z - cos * 0.95 * duck.size };
+    const tail = { x: duck.position.x - sin * 0.95 * duck.size * V, z: duck.position.z - cos * 0.95 * duck.size * V };
     if (stage === 1) {
       this.particles.emit(tail.x + rand(0.5), duck.position.y + 0.3 + Math.random() * 0.25, tail.z + rand(0.5), {
         color: pick(['#35d8ff', '#6a8bff', '#dff8ff']), shape: pick([SHAPE.star, SHAPE.spark]), size: 0.3, life: 0.32, vy: 1.2, vx: sin * duck.vs * 0.6 + ox * 1.5, vz: cos * duck.vs * 0.6 + oz * 1.5, spin: 6
       });
+    } else if (stage === 3) {
+      // 第三段：紫火，火花更密更大
+      for (let k = 0; k < 3; k++) {
+        this.particles.emit(tail.x + rand(0.6), duck.position.y + 0.25 + Math.random() * 0.35, tail.z + rand(0.6), {
+          color: pick(['#b455ff', '#7a3dff', '#ff7bf0', '#f3d9ff']), shape: pick([SHAPE.glow, SHAPE.spark, SHAPE.star]), size: 0.5 + Math.random() * 0.35, life: 0.38, vy: 2, vx: sin * duck.vs * 0.5 + ox * 2.4, vz: cos * duck.vs * 0.5 + oz * 2.4, grow: 0.6, spin: 5
+        });
+      }
     } else if (stage === 2) {
       for (let k = 0; k < 2; k++) {
         this.particles.emit(tail.x + rand(0.5), duck.position.y + 0.25 + Math.random() * 0.3, tail.z + rand(0.5), {
@@ -444,8 +453,8 @@ export class Effects {
       else if (menu && Math.random() < dt * 8) {
         const sin = Math.sin(duck.heading);
         const cos = Math.cos(duck.heading);
-        const back = (0.75 + Math.random() * 0.3) * duck.size;
-        const side = rand(0.6) * duck.size;
+        const back = (0.75 + Math.random() * 0.3) * duck.size * V;
+        const side = rand(0.6) * duck.size * V;
         this.particles.emit(
           duck.position.x - sin * back + cos * side,
           duck.position.y + 0.25 + Math.random() * 0.25,

@@ -1,4 +1,5 @@
 // 深渊触手：CatmullRom 样条 + 逐帧更新的变径管网格，内侧两排吸盘、外侧深海条纹
+import { gfx } from './gfx.js';
 import * as THREE from 'three';
 
 const RINGS = 64;
@@ -55,7 +56,7 @@ function skinCanvas(glow) {
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.wrapS = THREE.RepeatWrapping;
-  texture.anisotropy = 4;
+  texture.anisotropy = gfx.aniso;
   return texture;
 }
 

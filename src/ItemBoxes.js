@@ -1,4 +1,5 @@
 // 问号道具箱：旋转发光的彩色盒子，实例化一次绘制；被撞碎后隐藏，刷新时弹出
+import { gfx } from './gfx.js';
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { getWaveHeight } from './Track.js';
@@ -25,6 +26,7 @@ function questionTexture() {
   g.fillText('?', 64, 70);
   const texture = new THREE.CanvasTexture(c);
   texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = gfx.aniso;
   return texture;
 }
 

@@ -13,8 +13,12 @@ export function randomNames(count) {
   const names = new Set();
   // 先保证每个梗昵称都出场一次，再用后缀补足
   for (const name of [...BASE].sort(() => random() - 0.5)) if (names.size < count) names.add(name);
+  let clashes = 0;
   while (names.size < count) {
-    names.add(BASE[Math.floor(random() * BASE.length)] + SUFFIX[Math.floor(random() * SUFFIX.length)]);
+    let name = BASE[Math.floor(random() * BASE.length)] + SUFFIX[Math.floor(random() * SUFFIX.length)];
+    // 几百只鸭时组合会用完：撞名多了就补数字编号
+    if (names.has(name) && ++clashes > 30) name += names.size;
+    names.add(name);
   }
   return [...names].sort(() => random() - 0.5);
 }
