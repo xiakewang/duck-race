@@ -55,10 +55,13 @@ scene.fog = new THREE.Fog('#a9e1ff', gfx.fog[0], gfx.fog[1]);
 scene.environment = createStudioEnvironment(renderer);
 scene.environmentIntensity = 0.85;
 // 冷色半球光(天空蓝 / 水面青)托暗部 + 暖色主平行光塑形，拉开明暗层次
-scene.add(new THREE.HemisphereLight(0xc4ddff, 0x3f9fb0, 0.5));
+const hemi = new THREE.HemisphereLight(0xc4ddff, 0x3f9fb0, 0.5);
+scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffe0b0, 2.0);
 sun.position.set(4, 8, 5);
 scene.add(sun);
+const RAGE_TINT = { bg: new THREE.Color('#b86a68'), hemi: new THREE.Color(0xd08a86), sun: new THREE.Color(0xff9a7a) };
+const BASE_TINT = { bg: new THREE.Color('#a9e1ff'), hemi: new THREE.Color(0xc4ddff), sun: new THREE.Color(0xffe0b0) };
 // 背后一盏冷色轮廓光，勾出鸭身边缘
 const back = new THREE.DirectionalLight(0xa8d4ff, 0.7);
 back.position.set(-4, 5, -7);
@@ -595,6 +598,15 @@ function cutTo(duck) {
   rig.update(duck, 'race', time, 0, true);
 }
 
+// 顶部播报：涉及玩家的必播；其余(自动场里的路人)限频，免得刷屏
+let lastAnnounce = -99;
+function announce(text, involved, always = false) {
+  const mine = involved.includes(race.player);
+  if (!mine && (!always || race.elapsed - lastAnnounce < 4)) return;
+  lastAnnounce = race.elapsed;
+  ui.victim(text, !mine);
+}
+
 function gossip(text, duck) {
   ui.victim(`🍉 ${text}`, true);
   if (duck) cutTo(duck);
@@ -648,8 +660,8 @@ function finishAuto() {
 }
 
 // 只有视觉效果的事件：离镜头远(几百只鸭同场时每秒几十个)就不做粒子/抖动/气泡
-const VISUAL_ONLY = new Set(['crash', 'shock', 'splash', 'box', 'fence', 'ink', 'shockwave', 'zap', 'miniBoost', 'driftBreak', 'swapStart', 'swapDone', 'slam', 'geyserHit', 'quip', 'monsterWarn', 'item']);
-const involvesPlayer = (e) => [e.duck, e.from, e.a, e.b, e.target].includes(race.player) || e.player || e.targets?.includes(race.player);
+const VISUAL_ONLY = new Set(['bombThrow', 'bombPass', 'bombBlast', 'freeze', 'hook', 'baitDrop', 'ramp', 'stuntLand', 'stuntFail', 'crash', 'shock', 'splash', 'box', 'fence', 'ink', 'shockwave', 'zap', 'miniBoost', 'driftBreak', 'swapStart', 'swapDone', 'slam', 'geyserHit', 'quip', 'monsterWarn', 'item']);
+const involvesPlayer = (e) => [e.duck, e.from, e.a, e.b, e.target, e.to].includes(race.player) || e.player || e.targets?.includes(race.player);
 
 function handle(event) {
   const { player } = race;
@@ -697,6 +709,64 @@ function handle(event) {
       effects.quake(event.from.position, event.radius);
       if (near(event.from)) rig.shake(event.from === player ? 0.5 : 0.3);
       if (event.from === player) ui.toast(event.hits ? `🌀 震飞 ${event.hits} 只鸭！` : '🌀 周围没有鸭');
+      break;
+    case 'bombThrow':
+      effects.splash(event.target.position, 18, 1);
+      if (event.target === player) {
+        ui.toast('💣 炸弹粘到你头上了！快撞别的鸭子传出去！');
+        rig.shake(0.4);
+      } else if (event.from === player) ui.toast(`💣 炸弹粘到 ${event.target.name} 头上！`);
+      break;
+    case 'bombPass':
+      effects.splash(event.to.position, 14, 0.9);
+      if (event.to === player) ui.toast('💣 炸弹传给你了！');
+      else if (event.from === player) ui.toast('💣 炸弹传出去啦！');
+      break;
+    case 'bombBlast':
+      effects.shockwave(event.position, { radius: event.radius, color: '#ff8a3d', amount: 90 });
+      rig.shake(near(event.duck) ? (event.duck === player ? 0.9 : 0.5) : 0);
+      announce(`💣 ${event.duck.name} 头顶炸弹引爆，炸飞了周围 ${event.hits} 只鸭子！`, [event.duck, event.from], true);
+      break;
+    case 'freeze':
+      effects.shockwave(event.from.position, { radius: event.radius, color: '#9fe8ff', amount: 40 });
+      if (event.from === player) ui.toast(event.targets.length ? `🧊 冻住 ${event.targets.length} 只鸭！` : '🧊 周围没有鸭');
+      else if (event.targets.includes(player)) {
+        ui.toast('🧊 你被冻成冰壶了！');
+        rig.shake(0.4);
+      }
+      break;
+    case 'baitDrop':
+      if (event.target === player) ui.toast('🐟 你被毒奶盯上了！触手要来了！');
+      else if (event.from === player) ui.toast(`🐟 诱饵已投给 ${event.target.name}！`);
+      break;
+    case 'hook':
+      if (event.from === player) ui.toast(`🪝 勾住 ${event.target.name}，顺风车起飞！`);
+      else if (event.target === player) ui.toast('🪝 被抓钩拽住，减速！');
+      if (event.from === player) rig.shake(0.5);
+      break;
+    case 'noTarget':
+      ui.toast(`${ITEMS[event.key].label}：前方没有目标…`);
+      break;
+    case 'bowling':
+      ui.victim(`🎳 ${event.duck.name} 巨鸭保龄球连撞 ${event.count} 只！`);
+      if (!auto() || event.count >= 3) cutTo(event.duck);
+      break;
+    case 'revenge':
+      announce(`⚔️ 【${event.a.name}】一雪前耻，把宿敌【${event.b.name}】狠狠收拾了！`, [event.a, event.b], true);
+      break;
+    case 'riverEvent':
+      ui.eventBanner(event.text, event.kind);
+      rig.shake(0.3);
+      break;
+    case 'ramp':
+      if (event.duck === player) rig.shake(0.2);
+      break;
+    case 'stuntLand':
+      effects.burst(event.duck);
+      if (event.duck === player) ui.toast('🤸 完美落地！加速喷射');
+      break;
+    case 'stuntFail':
+      if (event.duck === player) ui.toast('💦 歪了！冲出边缘落水');
       break;
     case 'sprint':
       ui.banner('最后 300 米！冲刺！');
@@ -798,10 +868,72 @@ function handle(event) {
 
 // 跟随画面的 DOM 效果：速度线、漂移蓄力弧
 const projected = new THREE.Vector3();
+// 头顶世界标签(炸弹倒计时 / 宿敌)：DOM + translate3d，同屏最多 3 个，只在数量变化时动 DOM 结构
+const TAG_MAX = 3;
+const tagEls = [];
+const tagProj = new THREE.Vector3();
+function updateTags() {
+  const picks = [];
+  if (mode === 'race') {
+    const me = race.player;
+    const view = race.view;
+    for (const d of race.ducks) {
+      if (d.bomb > 0) picks.push({ d, text: `💣 ${d.bomb.toFixed(1)}`, cls: 'bomb', score: -1000 + d.position.distanceToSquared(view.position) });
+      else if (d.id === me.nemesisId && !d.finishRank) picks.push({ d, text: '🔥宿敌', cls: 'nemesis', score: d.position.distanceToSquared(view.position) });
+    }
+    picks.sort((a, b) => a.score - b.score);
+  }
+  for (let i = 0; i < TAG_MAX; i++) {
+    let el = tagEls[i];
+    if (!el) {
+      el = tagEls[i] = document.createElement('div');
+      el.className = 'wtag';
+      document.body.appendChild(el);
+    }
+    const pick = picks[i];
+    let shown = false;
+    if (pick) {
+      tagProj.copy(pick.d.position);
+      tagProj.y += 2.9 * pick.d.size * RACE.visualScale + 0.4;
+      tagProj.project(rig.camera);
+      if (tagProj.z < 1 && Math.abs(tagProj.x) < 1.1 && Math.abs(tagProj.y) < 1.1) {
+        el.style.transform = `translate3d(${((tagProj.x + 1) / 2) * innerWidth}px, ${((1 - tagProj.y) / 2) * innerHeight}px, 0) translate(-50%, -100%)`;
+        if (el.textContent !== pick.text) el.textContent = pick.text;
+        if (el.dataset.cls !== pick.cls) {
+          el.dataset.cls = pick.cls;
+          el.className = `wtag ${pick.cls}`;
+        }
+        shown = true;
+      }
+    }
+    if (el.dataset.on !== String(shown)) {
+      el.dataset.on = String(shown);
+      el.style.visibility = shown ? 'visible' : 'hidden';
+    }
+  }
+}
+
+// 突发事件的环境氛围：河怪狂暴期染暗红；开闸泄洪时水纹加速、速度线加强
+let scrollT = 0;
+let lastSimTime = 0;
+function updateAtmosphere() {
+  const ev = race.river;
+  const dt = time - lastSimTime;
+  lastSimTime = time;
+  if (dt > 0 && dt < 0.5) scrollT += dt * (1 + 0.5 * ev.floodK);
+  river.scroll.value = scrollT;
+  const k = 0.4 * ev.rageK;
+  scene.background.copy(BASE_TINT.bg).lerp(RAGE_TINT.bg, k);
+  scene.fog.color.copy(scene.background);
+  hemi.color.copy(BASE_TINT.hemi).lerp(RAGE_TINT.hemi, k * 1.4);
+  sun.color.copy(BASE_TINT.sun).lerp(RAGE_TINT.sun, k * 1.4);
+}
+
 function updateOverlay() {
   const p = race.view;
   const racing = mode === 'race';
-  ui.speed(racing ? Math.max((p.boostMul - 1.18) / 0.45, p.kick * 0.9) : 0);
+  updateTags();
+  ui.speed(racing ? Math.max((p.boostMul - 1.18) / 0.45, p.kick * 0.9, race.river.floodK * 0.7) : 0);
   if (!racing || !p.drift) {
     ui.driftArc(null);
     return;
@@ -994,6 +1126,7 @@ function tick(now) {
   const focus = race.view;
   const jumped = Math.abs(focus.s - lastFocusS) > 120; // 镜头切到远处：河道分段立刻补齐，镜头直接跳过去
   lastFocusS = focus.s;
+  updateAtmosphere();
   river.update(time, focus.s, jumped);
   rig.update(focus, inMenu ? 'menu' : mode === 'countdown' ? 'countdown' : 'race', time, dt, jumped);
   boxes.update(time, race.boxes, focus.s);

@@ -241,14 +241,27 @@ export const GEYSER = {
 
 // 问号箱道具
 export const ITEMS = {
-  giant: { label: '巨无霸药水', icon: '🧪', duration: 5, scale: 2.2, multiplier: 1.22, fling: 1.6 },
+  giant: { label: '巨无霸冲撞', icon: '🧪', duration: 4, scale: 2.8, multiplier: 1.4, fling: 1.6 },
   ink: { label: '整蛊墨汁弹', icon: '🦑', rank: 3, splat: 3, blobs: 7 },
   soap: { label: '滑溜大肥皂', icon: '🧼', life: 14, spin: 1.5, face: 1.5, slow: 1.5 },
   shockwave: { label: '震荡冲击波', icon: '🌀', radius: 11, push: 11, stun: 0.8 },
   nitro: { label: '超级氮气', icon: '⚡️', duration: 2.8, multiplier: 1.9 },
   zap: { label: '呆萌电击', icon: '🌩️', targets: 3, range: 90, duration: 2 },
-  swap: { label: '乾坤换位', icon: '🔄' }
+  swap: { label: '乾坤换位', icon: '🔄' },
+  bomb: { label: '击鼓传花炸弹', icon: '💣', fuse: 5, range: 45, radius: 7, cool: 0.4, push: 9 },
+  freeze: { label: '冰块冰壶', icon: '🧊', radius: 10, duration: 2.5 },
+  bait: { label: '毒奶诱饵', icon: '🐟', delay: 1 },
+  hook: { label: '顺风车抓钩', icon: '🪝', range: 25, pullSelf: 20, pullFoe: 8, time: 0.45 }
 };
+
+// 河道突发事件(单局内洗牌轮换，不连刷)与飞跃跳台
+export const RIVER_EVENTS = {
+  first: 25, gap: [25, 30], noLastMeters: 150,
+  flood: { text: '🌊 警告：开闸泄洪，全员贴地飞行！', duration: 8, speed: 1.5 },
+  rage: { text: '🐙 警告：河怪暴走，全员保命！', duration: 10, speed: 2 },
+  logs: { text: '🪵 警告：前方出现水上旋转滚木阵！', duration: 10, length: 4.6, omega: 0.95 }
+};
+export const RAMP = { halfS: 2.1, halfL: 1.7, air: 1.15, height: 2.6, leap: 1.35, minSpeed: 6 };
 
 // 漂移三段蓄力：0.35 s 蓝火、0.85 s 橙火、1.4 s 紫火；松开后分别 +15%/0.8 s、+28%/1.3 s、+42%/1.8 s，加成随剩余时间线性衰减；
 // grip 同向抓地加成、residual 弯外残留离心力、guide 向弯心的引导力、hitCut 喷射中撞鸭子削掉的加成比例

@@ -8,6 +8,7 @@ import { getWaveHeight } from './Track.js';
 import { Particles, SHAPE } from './Particles.js';
 import { emitTrail, trailKeyOf } from './SpecialSkins.js';
 import { HazardsView } from './HazardsView.js';
+import { SkillFx } from './SkillFx.js';
 
 const DROPS = 480;
 const STREAKS = 26;
@@ -25,6 +26,7 @@ export class Effects {
     this.hazards = new HazardsView(scene, track);
     this.#createSwapFx(scene);
     this.particles = new Particles(scene);
+    this.skillFx = new SkillFx(scene, track, this.particles);
     this.soapGeometry = new RoundedBoxGeometry(1.5, 0.52, 1.0, 4, 0.24);
     this.soapMaterial = new THREE.MeshStandardMaterial({ color: '#ff9ccf', roughness: 0.12, emissive: '#ff3d9a', emissiveIntensity: 0.85 });
     this.soapPool = [];
@@ -285,6 +287,7 @@ export class Effects {
       portal.group.visible = false;
     }
     for (const ring of this.rings) ring.visible = false;
+    this.skillFx.reset();
   }
 
   // 冲刺鸭鸭尾的白色泡沫水柱
@@ -473,6 +476,7 @@ export class Effects {
     }
     if (race.linked && !menu) this.#link(player, partner, time);
     this.#lightning(dt);
+    this.skillFx.update(dt, time, race, race.view);
     this.#inkShots(dt);
     this.#swapFx(dt, time, race);
     this.hazards.update(dt, time, race, this.particles, player.s);

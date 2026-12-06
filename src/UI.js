@@ -342,6 +342,16 @@ export class UI {
     el.classList.add('show');
   }
 
+  // 河道突发事件：全屏宽预警横幅
+  eventBanner(text, kind) {
+    const el = $('event-banner');
+    el.textContent = text;
+    el.dataset.kind = kind;
+    el.classList.remove('show');
+    void el.offsetWidth;
+    el.classList.add('show');
+  }
+
   // 墨汁弹命中玩家：墨迹散在屏幕四周边缘(半透明渐变)，中央 45% 区域保持清晰，约 1.8 秒后淡出
   inkSplat() {
     const layer = $('ink');

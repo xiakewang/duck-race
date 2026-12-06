@@ -518,3 +518,15 @@ body.clean-ui #hud, body.clean-ui #director, body.clean-ui #victim, body.clean-u
 #clean-restore { position: fixed; left: 0; top: 0; width: 38px; height: 38px; z-index: 12; opacity: 0.04; background: #fff; border-radius: 0 0 14px 0; pointer-events: auto; }
 #clean-restore:hover { opacity: 0.5; }
 #victim.gossip { background: linear-gradient(90deg, #7048e8, #e64980); }
+
+/* 河道突发事件横幅 / 头顶世界标签 */
+#event-banner { position: fixed; left: 0; right: 0; top: calc(var(--top, 12px) + 96px); padding: 12px 10px; text-align: center; font-size: clamp(17px, 4.6vw, 30px); font-weight: 900; color: #fff; letter-spacing: 1px; text-shadow: 0 3px 0 rgba(0, 0, 0, 0.35); background: linear-gradient(90deg, rgba(232, 89, 12, 0), rgba(232, 89, 12, 0.92) 18%, rgba(194, 37, 92, 0.92) 82%, rgba(194, 37, 92, 0)); opacity: 0; pointer-events: none; z-index: 7; transform: translate3d(0, 0, 0); }
+#event-banner[data-kind="flood"] { background: linear-gradient(90deg, rgba(12, 120, 232, 0), rgba(12, 120, 232, 0.92) 18%, rgba(8, 170, 200, 0.92) 82%, rgba(8, 170, 200, 0)); }
+#event-banner[data-kind="logs"] { background: linear-gradient(90deg, rgba(140, 90, 30, 0), rgba(160, 100, 30, 0.94) 18%, rgba(200, 130, 40, 0.94) 82%, rgba(200, 130, 40, 0)); }
+#event-banner.show { animation: event-banner 3.4s ease forwards; }
+@keyframes event-banner { 0% { opacity: 0; transform: translate3d(0, -20px, 0) scaleY(0.6); } 8% { opacity: 1; transform: translate3d(0, 0, 0) scaleY(1.1); } 14% { transform: translate3d(0, 0, 0) scaleY(1); } 20%, 40%, 60% { filter: brightness(1.25); } 30%, 50% { filter: brightness(1); } 88% { opacity: 1; } 100% { opacity: 0; } }
+.wtag { position: fixed; left: 0; top: 0; z-index: 4; padding: 3px 9px; border-radius: 999px; font-size: 13px; font-weight: 900; color: #fff; white-space: nowrap; pointer-events: none; will-change: transform; visibility: hidden; background: rgba(12, 28, 48, 0.78); border: 2px solid #fff; }
+.wtag.bomb { background: #e03131; font-size: 16px; animation: tag-blink 0.5s steps(2) infinite; }
+.wtag.nemesis { background: linear-gradient(90deg, #f76707, #e03131); }
+@keyframes tag-blink { 50% { background: #ffa8a8; color: #7a0c0c; } }
+body.clean-ui #event-banner, body.clean-ui .wtag { display: none !important; }

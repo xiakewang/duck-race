@@ -8,6 +8,7 @@ const raceS = (k) => RACE.startS + (RACE.finishS - RACE.startS) * k;
 export class Hazards {
   constructor(race) {
     this.race = race;
+    this.rage = 1; // 河怪狂暴期：动作节奏与触发频率倍增
     // state: idle → warn → rise → hold → throw → cooldown
     const lairS = [];
     if (MONSTER.lairEvery) {
@@ -51,12 +52,26 @@ export class Hazards {
     }
     lo -= 80;
     hi += 80;
+    let hasTemp = false;
     for (const monster of this.monsters) {
-      if (monster.state === 'idle' && (monster.s < lo || monster.s > hi)) continue;
+      if (monster.state === 'idle' && !monster.temp && (monster.s < lo || monster.s > hi)) continue;
       this.#monster(monster, dt);
+      if (monster.temp) hasTemp = true;
     }
+    // 毒奶诱饵召出的临时触手用完即收
+    if (hasTemp) this.monsters = this.monsters.filter((m) => !m.temp || m.state !== 'idle');
     for (const geyser of this.geysers) this.#geyser(geyser, time, geyser.s >= lo && geyser.s <= hi);
     this.#airborne(dt);
+  }
+
+  // 在目标脚下强行钻出一根专属触手(临时水怪)，沿用同一套 预警→抓取→甩飞 状态机
+  spawnTentacle(target, owner) {
+    const s = Math.min(target.s + Math.max(target.vs, 6) * 0.45, this.race.track.length - 20);
+    const m = { s, l: target.l, state: 'warn', t: 0, warnTime: 0.45, target: null, targets: [], throwTo: 0, from: null, temp: true, owner };
+    let i = this.monsters.findIndex((x) => x.s > s);
+    if (i < 0) i = this.monsters.length;
+    this.monsters.splice(i, 0, m);
+    this.race.events.push({ type: 'monsterWarn', monster: m });
   }
 
   // 镜头附近 [s0, s1] 内的水怪/水柱(按 s 升序)，供渲染层挑选
@@ -78,7 +93,7 @@ export class Hazards {
     const R = MONSTER.radiusS + slack;
     const found = [];
     for (const duck of this.race.ducks) {
-      if (duck.finishRank || duck.captive || duck.giant > 0) continue;
+      if (duck.finishRank || duck.captive || duck.giant > 0 || duck.stunt > 0) continue;
       if (Math.abs(duck.s - monster.s) > R + 1) continue;
       if (Math.hypot(duck.s - monster.s, duck.l - monster.l) < R + RACE.duckRadius * 0.5) found.push(duck);
     }
@@ -86,7 +101,7 @@ export class Hazards {
   }
 
   #monster(m, dt) {
-    m.t += dt;
+    m.t += dt * this.rage;
     const { race } = this;
     const next = (state) => {
       m.state = state;
@@ -104,7 +119,7 @@ export class Hazards {
         pack++;
         if (d.rank <= MONSTER.leaderRanks) leaders++;
       }
-      if (leaders > 0 || pack >= MONSTER.cluster) {
+      if (leaders > 0 || pack >= (this.rage > 1 ? 1 : MONSTER.cluster)) {
         m.warnTime = MONSTER.warnFast;
         next('warn');
         race.events.push({ type: 'monsterWarn', monster: m });
@@ -117,9 +132,12 @@ export class Hazards {
         m.targets = prey.map((duck) => ({ duck, from: { s: duck.s, l: duck.l }, to: 0, phase: random() * 6.28 }));
         m.target = prey[0];
         next('rise');
-        for (const { duck } of m.targets) this.#seize(duck);
+        for (const { duck } of m.targets) {
+          this.#seize(duck);
+          if (m.owner) race.recordHarm(duck, m.owner);
+        }
         m.from = m.targets[0].from;
-        race.events.push({ type: 'monsterStrike', monster: m, duck: prey[0], ducks: prey, count: prey.length });
+        race.events.push({ type: 'monsterStrike', monster: m, duck: prey[0], ducks: prey, count: prey.length, owner: m.owner });
       } else if (m.t > m.warnTime + 0.8) {
         // 扑空：露个头就缩回去
         m.target = null;
@@ -192,7 +210,7 @@ export class Hazards {
     g.charging = t > g.period - 0.8; // 喷发前冒泡
     if (g.level < 0.5 || !active) return;
     for (const duck of this.race.ducks) {
-      if (duck.captive || duck.hop > 0 || duck.hopCooldown > 0 || duck.finishRank) continue;
+      if (duck.captive || duck.hop > 0 || duck.stunt > 0 || duck.hopCooldown > 0 || duck.finishRank) continue;
       if (Math.hypot(duck.s - g.s, duck.l - g.l) > GEYSER.radius + RACE.duckRadius * duck.size) continue;
       duck.hop = GEYSER.airTime;
       duck.hopCooldown = GEYSER.again;

@@ -2,7 +2,7 @@
 import { gfx } from './gfx.js';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { RACE, SIGN } from './config.js';
+import { RACE, SIGN, RAMP } from './config.js';
 import { WAVE_GLSL, getWaveHeight } from './Track.js';
 import { grassTexture } from './Textures.js';
 
@@ -86,6 +86,7 @@ export class River {
     this.scene = scene;
     this.track = track;
     this.time = { value: 0 };
+    this.scroll = { value: 0 }; // 水纹流动相位(开闸泄洪时跑得更快)
     this.arches = []; // 供相机穿门时压低机位(切换赛程时原地更新，相机持有同一个数组)
     this.wood = new THREE.MeshStandardMaterial({ map: woodTexture(), roughness: 0.75 });
     this.group = null;
@@ -115,6 +116,7 @@ export class River {
     this.#prepareBanks();
     this.#prepareRails();
     this.#prepareScenery();
+    this.#prepareRamps();
     this.#buildBuoys();
 
     const { startS, finishS } = RACE;
@@ -250,6 +252,7 @@ export class River {
       `,
       fragmentShader: /* glsl */ `
         uniform float uTime;
+        uniform float uScroll;
         varying vec2 vRiver;
         varying vec2 vLocal;
         varying vec3 vWorld;
@@ -263,6 +266,7 @@ export class River {
       ...extra
     });
     material.uniforms.uTime = this.time; // 共享时间
+    material.uniforms.uScroll = this.scroll;
     material.uniforms.uLift = { value: lift };
     return material;
   }
@@ -271,16 +275,16 @@ export class River {
     const material = this.#waterShader(/* glsl */ `
       ${WAVE_GLSL}
       void main() {
-        float s = vRiver.x, l = vRiver.y, t = uTime;
+        float s = vRiver.x, l = vRiver.y, t = uTime, sc = uScroll;
         vec2 p = vWorld.xz;
 
         // 大浪的解析坡度(差分) + 两层顺流高速滑动的细水纹
         const float e = 0.3;
         float h = getWaveHeight(p, t);
         vec2 slope = vec2(getWaveHeight(p + vec2(e, 0.0), t) - h, getWaveHeight(p + vec2(0.0, e), t) - h) / e;
-        float flow = s - t * ${FLOW.toFixed(1)};
+        float flow = s - sc * ${FLOW.toFixed(1)};
         float r1 = noise(vec2(l * 1.5, flow * 0.85));
-        float r2 = noise(vec2(l * 3.4 + 9.0, (s - t * ${(FLOW * 1.5).toFixed(1)}) * 1.6));
+        float r2 = noise(vec2(l * 3.4 + 9.0, (s - sc * ${(FLOW * 1.5).toFixed(1)}) * 1.6));
         vec2 ripple = vec2(r1 - 0.5, r2 - 0.5) * 0.34;
         vec3 n = normalize(vec3(-slope.x + ripple.x, 1.0, -slope.y + ripple.y));
 
@@ -294,14 +298,14 @@ export class River {
 
         // 白色流线：沿流向拉得很长、快速后掠
         float lineA = noise(vec2(l * 2.3, flow * 0.13));
-        float lineB = noise(vec2(l * 4.1 + 31.0, (s - t * ${(FLOW * 1.7).toFixed(1)}) * 0.2));
+        float lineB = noise(vec2(l * 4.1 + 31.0, (s - sc * ${(FLOW * 1.7).toFixed(1)}) * 0.2));
         float streak = smoothstep(0.73, 0.88, lineA) * smoothstep(0.25, 0.7, r2) + smoothstep(0.8, 0.93, lineB) * 0.6;
         color = mix(color, vec3(0.82, 0.95, 1.0), clamp(streak, 0.0, 1.0) * 0.46);
 
         // 岸边浪花(涌浪经过时扑得更宽) + 浪峰白沫
         float surge = surgeAt(p, t);
-        float froth = noise(vec2(l * 5.0, (s - t * 5.0) * 2.1));
-        float shore = smoothstep(0.80, 0.98, edge + (noise(vec2(l * 2.0, (s - t * 3.5) * 0.9)) - 0.5) * 0.3 + surge * 0.12);
+        float froth = noise(vec2(l * 5.0, (s - sc * 5.0) * 2.1));
+        float shore = smoothstep(0.80, 0.98, edge + (noise(vec2(l * 2.0, (s - sc * 3.5) * 0.9)) - 0.5) * 0.3 + surge * 0.12);
         float crest = smoothstep(0.55, 0.98, surge) * smoothstep(0.34, 0.72, froth * 0.6 + r1 * 0.4);
         float foam = clamp(shore * (0.55 + froth * 0.7) + crest, 0.0, 1.0);
         color = mix(color, vec3(0.94, 0.99, 1.0), foam * 0.9);
@@ -678,7 +682,52 @@ export class River {
   }
 
   // 分段内的机关水纹
+  // 飞跃跳台：共享几何体与材质，只在对应分段里摆放
+  #prepareRamps() {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 128;
+    const g = canvas.getContext('2d');
+    g.fillStyle = '#ffd21f';
+    g.strokeStyle = '#7a4a00';
+    g.lineWidth = 6;
+    g.lineJoin = 'round';
+    for (const y of [10, 52]) {
+      g.beginPath(); // 箭头朝画布下方(铺到斜面上后指向前进方向)
+      g.moveTo(24, y);
+      g.lineTo(64, y + 40);
+      g.lineTo(104, y);
+      g.lineTo(104, y + 20);
+      g.lineTo(64, y + 60);
+      g.lineTo(24, y + 20);
+      g.closePath();
+      g.fill();
+      g.stroke();
+    }
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    this.rampSlab = new THREE.BoxGeometry(RAMP.halfL * 2, 0.3, RAMP.halfS * 2);
+    this.rampArrow = new THREE.PlaneGeometry(RAMP.halfL * 1.4, RAMP.halfS * 1.5);
+    this.rampWood = new THREE.MeshStandardMaterial({ color: '#d99a52', roughness: 0.7 });
+    this.rampDecal = new THREE.MeshBasicMaterial({ map: texture, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
+  }
+
+  #addRamps(chunk, s0, s1) {
+    for (const ramp of this.track.ramps ?? []) {
+      if (ramp.s < s0 || ramp.s >= s1) continue;
+      const group = new THREE.Group();
+      const slab = new THREE.Mesh(this.rampSlab, this.rampWood);
+      const arrow = new THREE.Mesh(this.rampArrow, this.rampDecal);
+      arrow.rotation.x = -Math.PI / 2;
+      arrow.position.y = 0.17;
+      group.add(slab, arrow);
+      this.track.toWorld(ramp.s, ramp.l, group.position, 0.25);
+      group.rotation.set(-0.22, this.track.headingAt(ramp.s), 0, 'YXZ');
+      chunk.zones.add(group);
+    }
+  }
+
   #fillZones(chunk, s0, s1) {
+    this.#addRamps(chunk, s0, s1);
     for (const zone of this.track.zonesIn(s0, s1)) {
       const { type, s, l, halfS, halfL } = zone;
       const material = type === 'whirlpool' ? this.whirlMaterial : this.rapidMaterial;
@@ -700,7 +749,7 @@ export class River {
   // 比赛重开后按 track.zones 重建水纹
   buildZones() {
     for (const chunk of this.chunks.values()) {
-      for (const mesh of chunk.zones.children) mesh.geometry.dispose();
+      for (const mesh of chunk.zones.children) mesh.geometry?.dispose();
       chunk.zones.clear();
       chunk.patrols.length = 0;
     }

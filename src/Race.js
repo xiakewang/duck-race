@@ -1,11 +1,12 @@
 // 比赛逻辑(纯模拟，不碰渲染)：水流、涌浪、追赶、操控与漂移、机关、水怪与水柱、道具、碰撞打转、CP 羁绊、排名
 import { random, seedRandom, unseedRandom } from './rng.js';
 import * as THREE from 'three';
-import { RACE, COURSE, PLAYER, SKINS, SKILLS, SPIN, ITEMS, DRIFT, HANDLING, COUPLE, RUBBER_BAND, SWAP, AI_SKIN_WEIGHTS, AI_FINISH_WEIGHTS, AI_ACCESSORY_CHANCE, ACCESSORIES, MODEL_OPTIONS } from './config.js';
+import { RACE, COURSE, PLAYER, SKINS, SKILLS, SPIN, ITEMS, DRIFT, HANDLING, COUPLE, RUBBER_BAND, SWAP, RAMP, AI_SKIN_WEIGHTS, AI_FINISH_WEIGHTS, AI_ACCESSORY_CHANCE, ACCESSORIES, MODEL_OPTIONS } from './config.js';
 import { JellySpring } from './Spring.js';
 import { getWaveHeight, surgeAt } from './Track.js';
 import { randomNames } from './names.js';
 import { Hazards } from './Hazards.js';
+import { RiverEvents } from './RiverEvents.js';
 
 const { clamp, damp, smoothstep } = THREE.MathUtils;
 const MODELS = Object.keys(MODEL_OPTIONS);
@@ -66,6 +67,10 @@ export class Race {
     else unseedRandom();
     this.track.generateZones();
     this.hazards = new Hazards(this);
+    this.river = new RiverEvents(this);
+    this.hooks = []; // 抓钩绳
+    this.baits = []; // 毒奶诱饵标记
+    this.#buildRamps();
     this.swaps = []; // 正在放电、即将互换的两只鸭
     this.running = false;
     this.elapsed = 0;
@@ -145,6 +150,17 @@ export class Race {
         fenceT: 0,
         item: null,
         itemRoll: 0,
+        frozen: 0, // 冰壶：被冻住的剩余秒数
+        bomb: 0, // 炸弹倒计时(携带者)
+        bombCool: 0,
+        bombFrom: null,
+        nemesisId: -1, // 最近一次坑过我的鸭
+        giantHits: 0,
+        stunt: 0, // 腾空(跳台/被撞飞/炸飞)剩余秒数
+        stuntDur: 1,
+        stuntH: 2,
+        stuntKind: '',
+        stuntCool: 0,
         autoArmed: false,
         itemTimer: 0,
         spinT: 0,
@@ -179,6 +195,228 @@ export class Race {
     this.setupPartner();
     this.updateRanking();
     this.updateTransforms(0, 0);
+  }
+
+  // ---------- 新技能与跳台 ----------
+  #friend(a, b) {
+    return (a.isPlayer && b.isPartner) || (a.isPartner && b.isPlayer);
+  }
+
+  // 记录坑害关系；受害者反过来坑到自己的宿敌 → 一雪前耻
+  recordHarm(victim, source) {
+    if (!source || victim === source || this.#friend(victim, source)) return;
+    if (source.nemesisId === victim.id) {
+      source.nemesisId = -1;
+      this.events.push({ type: 'revenge', a: source, b: victim });
+      return;
+    }
+    victim.nemesisId = source.id;
+  }
+
+  #pickTarget(duck, key) {
+    const ok = (d) => d !== duck && !d.finishRank && !d.captive && d.stunt <= 0 && !this.#friend(duck, d);
+    const dist = (d) => Math.hypot(d.s - duck.s, d.l - duck.l);
+    if (key === 'bait') {
+      const first = this.ranking.find((d) => !d.finishRank);
+      if (first && first !== duck) return ok(first) ? first : null;
+      return this.ducks.filter((d) => ok(d) && d.s < duck.s && duck.s - d.s < 40).sort((a, b) => dist(a) - dist(b))[0] ?? null;
+    }
+    if (key === 'hook') {
+      const { range } = ITEMS.hook;
+      return this.ducks.filter((d) => ok(d) && d.s - duck.s > 1.5 && d.s - duck.s < range && Math.abs(d.l - duck.l) < 9).sort((a, b) => dist(a) - dist(b))[0] ?? null;
+    }
+    const { range } = ITEMS.bomb;
+    return this.ducks
+      .filter((d) => ok(d) && d.giant <= 0 && dist(d) < range)
+      .sort((a, b) => dist(a) + (a.s > duck.s ? 0 : 1000) - (dist(b) + (b.s > duck.s ? 0 : 1000)))[0] ?? null;
+  }
+
+  // 腾空：跳台 / 被巨无霸撞飞 / 被炸飞，共用一套抛物线 + 翻滚
+  #launch(duck, dur, height, kind) {
+    if (duck.stunt > 0 || duck.captive || duck.finishRank) return false;
+    duck.stunt = duck.stuntDur = dur;
+    duck.stuntH = height;
+    duck.stuntKind = kind;
+    duck.frozen = 0;
+    duck.spinT = 0;
+    duck.drift = duck.driftCharge = 0;
+    duck.turbo = duck.boost = 0;
+    duck.wobbleCooldown = 0;
+    this.wobble(duck, 3.5);
+    return true;
+  }
+
+  #fly(duck, dt) {
+    duck.stunt = Math.max(0, duck.stunt - dt);
+    const u = 1 - duck.stunt / duck.stuntDur;
+    const ramp = duck.stuntKind === 'ramp';
+    duck.lift = 4 * duck.stuntH * u * (1 - u);
+    duck.flip = (duck.stuntKind === 'blast' ? 2 : 1) * Math.PI * 2 * u * u * (3 - 2 * u);
+    duck.s = clamp(duck.s + duck.vs * (ramp ? RAMP.leap : 1) * dt, 2, this.track.length - 4);
+    duck.l += duck.vl * dt;
+    if (!ramp) {
+      duck.vs *= Math.exp(-0.8 * dt);
+      duck.vl *= Math.exp(-0.8 * dt);
+    }
+    if (duck.stunt > 0) return;
+    duck.lift = duck.flip = 0;
+    duck.stuntCool = 1;
+    const half = this.track.halfAt(duck.s) - RACE.duckRadius;
+    const out = Math.abs(duck.l) > half;
+    duck.l = clamp(duck.l, -half, half);
+    this.wobble(duck, 3);
+    this.events.push({ type: 'splash', position: duck.position.clone() });
+    if (!ramp) {
+      duck.vl = 0;
+      duck.slow = 0.8;
+      duck.immune = Math.max(duck.immune, 0.8);
+    } else if (out) {
+      // 歪斜冲出边缘：直接落水，失去加速
+      duck.vl = 0;
+      duck.vs *= 0.6;
+      duck.slow = 0.8;
+      duck.boost = 0;
+      duck.boostMul = 1;
+      this.events.push({ type: 'stuntFail', duck });
+    } else {
+      // 完美落地：1 秒短促加速喷射
+      duck.boost = duck.boostDur = 1;
+      duck.boostPower = 1.6;
+      duck.kick = 0.8;
+      this.events.push({ type: 'stuntLand', duck });
+    }
+  }
+
+  #checkRamp(duck) {
+    const list = this.ramps;
+    if (!list.length || duck.stunt > 0 || duck.hop > 0 || duck.captive || duck.finishRank || duck.stuntCool > 0 || duck.vs < RAMP.minSpeed) return;
+    let a = 0;
+    let b = list.length;
+    while (a < b) {
+      const mid = (a + b) >> 1;
+      if (list[mid].s < duck.s - RAMP.halfS) a = mid + 1;
+      else b = mid;
+    }
+    for (let i = a; i < list.length && list[i].s <= duck.s + RAMP.halfS; i++) {
+      if (Math.abs(duck.l - list[i].l) > RAMP.halfL) continue;
+      if (this.#launch(duck, RAMP.air, RAMP.height, 'ramp')) this.events.push({ type: 'ramp', duck });
+      return;
+    }
+  }
+
+  // 大 S 弯内侧、河怪巢穴前方放木质斜坡浮板
+  #buildRamps() {
+    const t = this.track;
+    const half = t.halfWidth;
+    const ramps = [];
+    let last = -1e9;
+    for (let s = RACE.startS + 160; s < RACE.finishS - 160; s += 8) {
+      if (Math.abs(t.curveAt(s)) < 0.01 || s - last < 150) continue;
+      let best = s;
+      let peak = 0;
+      for (let k = s; k < s + 48; k += 8) {
+        const v = Math.abs(t.curveAt(k));
+        if (v > peak) {
+          peak = v;
+          best = k;
+        }
+      }
+      ramps.push({ s: best - 4, l: -Math.sign(t.curveAt(best)) * half * 0.5 });
+      last = s = best;
+    }
+    this.hazards.monsters.forEach((m, i) => {
+      const s = m.s - 36;
+      if (i % 2 || s < RACE.startS + 100 || ramps.some((r) => Math.abs(r.s - s) < 40)) return;
+      ramps.push({ s, l: (m.l > 0 ? -1 : 1) * half * 0.4 });
+    });
+    ramps.sort((a, b) => a.s - b.s);
+    this.ramps = ramps;
+    t.ramps = ramps;
+  }
+
+  // 河怪触手、滚木扫中：横向扫飞
+  sweep(duck, side, dir, duration) {
+    if (!this.#canSpin(duck)) return;
+    this.#spin(duck, duration, 1, dir || side);
+    duck.vl = side * 9;
+    duck.vs *= 0.6;
+    this.#quip(duck, 'crash');
+    this.events.push({ type: 'crash', position: duck.position.clone(), player: duck.isPlayer });
+  }
+
+  #passBomb(from, to) {
+    to.bomb = from.bomb;
+    to.bombFrom = from.bombFrom;
+    to.bombCool = ITEMS.bomb.cool;
+    from.bomb = 0;
+    from.bombFrom = null;
+    from.bombCool = ITEMS.bomb.cool;
+    this.events.push({ type: 'bombPass', from, to });
+  }
+
+  #updateBombs(dt) {
+    const { radius, push } = ITEMS.bomb;
+    for (const duck of this.ducks) {
+      if (duck.bomb <= 0) continue;
+      if (duck.finishRank) {
+        duck.bomb = 0;
+        continue;
+      }
+      if ((duck.bomb -= dt) > 0) continue;
+      const src = duck.bombFrom;
+      duck.bomb = 0;
+      duck.bombFrom = null;
+      let hits = 0;
+      for (const d of this.ducks) {
+        if (d.finishRank || d.captive || d.giant > 0) continue;
+        const ds = d.s - duck.s;
+        const dl = d.l - duck.l;
+        const dist = Math.hypot(ds, dl);
+        if (dist > radius) continue;
+        const k = push * (1 - 0.5 * (dist / radius));
+        d.vs += (dist > 0.01 ? ds / dist : 0) * k * 0.7;
+        d.vl += dist > 0.01 ? (dl / dist) * k : random() < 0.5 ? -k * 0.5 : k * 0.5;
+        if (this.#launch(d, 1.3, 4.2, 'blast')) {
+          d.immune = Math.max(d.immune, 1.2);
+          this.recordHarm(d, src ?? duck);
+          hits++;
+        }
+      }
+      this.events.push({ type: 'bombBlast', duck, from: src, hits, position: duck.position.clone(), radius });
+    }
+  }
+
+  #updateHooks(dt) {
+    const { time, pullSelf, pullFoe } = ITEMS.hook;
+    for (let i = this.hooks.length - 1; i >= 0; i--) {
+      const h = this.hooks[i];
+      h.t += dt;
+      const { from, target } = h;
+      if (h.t > time + 0.25 || from.finishRank || target.finishRank) {
+        this.hooks.splice(i, 1);
+        continue;
+      }
+      if (h.t < time && from.stunt <= 0 && !from.captive) {
+        const gap = target.s - from.s - 1.8;
+        if (gap > 0) from.s = Math.min(from.s + Math.min(gap, pullSelf * dt), this.track.length - 4);
+        if (target.stunt <= 0 && !target.captive) target.s = Math.max(2, target.s - pullFoe * dt);
+      }
+      if (!h.boosted && h.t >= time) {
+        h.boosted = true;
+        from.boost = from.boostDur = 1;
+        from.boostPower = 1.5;
+        from.kick = 0.6;
+      }
+    }
+  }
+
+  #updateBaits(dt) {
+    for (let i = this.baits.length - 1; i >= 0; i--) {
+      const b = this.baits[i];
+      if ((b.t -= dt) > 0) continue;
+      this.baits.splice(i, 1);
+      if (!b.target.finishRank) this.hazards.spawnTentacle(b.target, b.owner);
+    }
   }
 
   // 全服赛报名选手：只覆盖外观与名字，不碰任何物理参数 → 比赛结果对所有人一致
@@ -256,6 +494,10 @@ export class Race {
       }
       this.hazards.update(dt, time);
       this.#updateSwaps(dt);
+      this.river.update(dt);
+      this.#updateHooks(dt);
+      this.#updateBaits(dt);
+      this.#updateBombs(dt);
       this.#collide();
       this.#updateBoxes(dt);
       this.#updateSoaps(dt);
@@ -280,9 +522,30 @@ export class Race {
   #drive(duck, dt, time) {
     const half = this.track.halfAt(duck.s) - RACE.duckRadius;
     const zone = (duck.zone = this.track.zoneAt(duck.s, duck.l));
-    for (const key of ['turbo', 'nitro', 'boost', 'rapid', 'giant', 'slow', 'stun', 'fenceT']) duck[key] = Math.max(0, duck[key] - dt);
+    for (const key of ['turbo', 'nitro', 'boost', 'rapid', 'giant', 'slow', 'stun', 'fenceT', 'frozen', 'bombCool', 'stuntCool']) duck[key] = Math.max(0, duck[key] - dt);
     duck.kick = Math.max(0, duck.kick - dt * 0.9);
     this.#itemLogic(duck, dt);
+    if (duck.giant <= 0 && duck.giantHits > 0) {
+      if (duck.giantHits >= 2) this.events.push({ type: 'bowling', duck, count: duck.giantHits });
+      duck.giantHits = 0;
+    }
+    if (duck.stunt > 0) {
+      this.#fly(duck, dt);
+      return;
+    }
+    if (duck.frozen > 0) {
+      // 冰壶：失去转向，只顺着当前速度惯性直挺挺滑行
+      duck.drift = 0;
+      duck.vs *= Math.exp(-0.25 * dt);
+      duck.vl *= Math.exp(-0.6 * dt);
+      duck.s = clamp(duck.s + duck.vs * dt, 2, this.track.length - 4);
+      duck.l += duck.vl * dt;
+      if (Math.abs(duck.l) > half) {
+        duck.l = Math.sign(duck.l) * half;
+        duck.vl *= -0.4;
+      }
+      return;
+    }
 
     // 中心水流快、岸边慢，再叠加每只鸭自己的节奏起伏；追赶系数只作用于基础速度，冲刺漂移照样叠乘
     let target = (duck.pace * (1.05 - 0.1 * (duck.l / half) ** 2) + Math.sin(time * 0.6 + duck.phase) * 0.8) * duck.catchup;
@@ -290,6 +553,8 @@ export class Race {
     if (duck.isPartner && !duck.finishRank) {
       target = Math.max(this.player.vs / Math.max(this.player.boostMul, 1), 8) + clamp((this.player.s + 0.6 - duck.s) * 1.2, -5, 9);
     }
+
+    target *= this.river.speedMul; // 开闸泄洪
 
     // 涌浪推背：短暂顺流加速
     duck.surge = surgeAt(duck.position.x, duck.position.z, time);
@@ -378,6 +643,7 @@ export class Race {
       }
       if (into > 0) duck.vl = duck.drift ? 0 : -side * clamp(into * 0.5, 0.6, 3.5);
     }
+    this.#checkRamp(duck);
   }
 
   // 道具释放：放在 #drive 开头，漂移等分支提前 return 也不会漏掉
@@ -504,13 +770,16 @@ export class Race {
   #collidePair(a, b) {
     const ds = b.s - a.s;
     const dl = b.l - a.l;
-    if (a.captive || b.captive || a.hop > 0 || b.hop > 0) return;
+    if (a.captive || b.captive || a.hop > 0 || b.hop > 0 || a.stunt > 0 || b.stunt > 0) return;
     const reach = RACE.duckRadius * (Math.min(a.size, 2.2) + Math.min(b.size, 2.2));
     const d2 = ds * ds + dl * dl;
     if (d2 >= reach * reach || d2 < 1e-6) return;
     const d = Math.sqrt(d2);
     const ns = ds / d;
     const nl = dl / d;
+    // 击鼓传花：携带者碰到别的鸭，炸弹转移给对方(0.4 s 传染冷却防回弹)
+    if (a.bomb > 0 && b.bomb <= 0 && a.bombCool <= 0 && !b.finishRank) this.#passBomb(a, b);
+    else if (b.bomb > 0 && a.bomb <= 0 && b.bombCool <= 0 && !a.finishRank) this.#passBomb(b, a);
     if (!((a.isPlayer && b.isPartner) || (a.isPartner && b.isPlayer))) {
       this.#boostHit(a);
       this.#boostHit(b);
@@ -553,7 +822,7 @@ export class Race {
   }
 
   #canSpin(duck) {
-    return duck.spinT <= 0 && duck.immune <= 0 && !duck.finishRank && duck.giant <= 0 && duck.nitro <= 0 && !duck.captive && duck.hop <= 0;
+    return duck.spinT <= 0 && duck.immune <= 0 && !duck.finishRank && duck.giant <= 0 && duck.nitro <= 0 && !duck.captive && duck.hop <= 0 && duck.stunt <= 0;
   }
 
   // 决定这次接触是否要打转。返回 true 表示已处理
@@ -564,9 +833,21 @@ export class Race {
       if (!heroPower || !this.#canSpin(other)) continue;
       if (heroPower === 'nitro' && closing <= 1) continue;
       const side = this.#sideFor(other, nl * dir);
-      this.#spin(other, SPIN.duration, 1, side);
-      other.vl = side * (heroPower === 'giant' ? 8.5 : 5);
-      other.vs += ns * dir * (heroPower === 'giant' ? 7 : 3);
+      if (heroPower === 'giant') {
+        // 巨无霸冲撞：直接把对方高高撞飞
+        other.frozen = 0;
+        other.vl = side * 8.5;
+        other.vs = Math.max(other.vs, hero.vs) + 4;
+        if (this.#launch(other, 1.25, 4.2, 'fling')) {
+          hero.giantHits++;
+          other.immune = 1.6;
+          this.recordHarm(other, hero);
+        }
+      } else {
+        this.#spin(other, SPIN.duration, 1, side);
+        other.vl = side * 5;
+        other.vs += ns * dir * 3;
+      }
       this.#quip(other, heroPower === 'giant' ? 'flung' : 'crash');
       if (heroPower === 'giant') this.#quip(hero, 'giant');
       this.events.push({ type: 'crash', position: other.position.clone(), player: a.isPlayer || b.isPlayer });
@@ -645,6 +926,7 @@ export class Race {
     for (const duck of crossed) {
       duck.finishRank = ++this.finishCount;
       duck.turbo = duck.nitro = duck.boost = duck.giant = duck.drift = duck.hop = duck.lift = duck.flip = 0;
+      duck.frozen = duck.bomb = duck.stunt = 0;
       duck.item = null;
       this.wobble(duck, 2.5);
       if (duck.isPlayer) this.events.push({ type: 'playerFinish', rank: duck.finishRank, time: this.elapsed });
@@ -743,6 +1025,10 @@ export class Race {
       shockwave: 0.6 + 0.6 * lead,
       giant: 0.35 + 1.9 * behind,
       ink: 0.3 + 1.6 * behind,
+      bomb: 0.8,
+      freeze: 0.7,
+      bait: 0.2 + 1.3 * behind,
+      hook: 0.6 + 0.5 * behind,
       swap: SWAP.weight + SWAP.rankBonus * behind
     };
     // 自动场：前 3 名约 10% 开出乾坤换位(并会和后排互换)，其余名次按原权重
@@ -761,6 +1047,16 @@ export class Race {
 
   #useItem(duck) {
     const key = duck.item;
+    let aim = null;
+    if (key === 'bomb' || key === 'hook' || key === 'bait') {
+      aim = this.#pickTarget(duck, key);
+      if (!aim) {
+        // 没有合适目标：道具保留，稍后再试
+        duck.itemTimer = duck.isPlayer ? 0.5 : 1;
+        if (duck.isPlayer) this.events.push({ type: 'noTarget', key });
+        return null;
+      }
+    }
     if (key === 'swap') {
       const target = this.#pickSwapTarget(duck);
       if (!target) {
@@ -775,6 +1071,8 @@ export class Race {
     duck.item = null;
     if (key === 'giant') {
       duck.giant = ITEMS.giant.duration;
+      duck.giantHits = 0;
+      duck.frozen = 0;
       duck.captive = false;
       duck.spinT = 0;
       this.wobble(duck, 3);
@@ -791,6 +1089,41 @@ export class Race {
       const l = clamp(duck.l, -this.track.halfAt(duck.s) + 0.8, this.track.halfAt(duck.s) - 0.8);
       const s = duck.s - 4.5;
       this.soaps.push({ s, l, owner: duck, age: 0, from: duck.position.clone(), position: duck.position.clone() });
+    } else if (key === 'bomb') {
+      aim.bomb = ITEMS.bomb.fuse;
+      aim.bombFrom = duck;
+      aim.bombCool = ITEMS.bomb.cool;
+      this.recordHarm(aim, duck);
+      this.#quip(aim, 'zap');
+      this.events.push({ type: 'bombThrow', from: duck, target: aim });
+    } else if (key === 'freeze') {
+      const frozen = [];
+      for (const d of this.ducks) {
+        if (d === duck || d.finishRank || d.giant > 0 || d.captive || d.stunt > 0 || this.#friend(duck, d)) continue;
+        if (Math.hypot(d.s - duck.s, d.l - duck.l) > ITEMS.freeze.radius) continue;
+        d.frozen = ITEMS.freeze.duration;
+        d.turbo = d.nitro = d.boost = d.kick = 0;
+        d.drift = d.driftCharge = 0;
+        d.wobbleCooldown = 0;
+        this.wobble(d, 3);
+        this.recordHarm(d, duck);
+        frozen.push(d);
+      }
+      this.events.push({ type: 'freeze', from: duck, targets: frozen, radius: ITEMS.freeze.radius });
+    } else if (key === 'bait') {
+      this.baits.push({ owner: duck, target: aim, t: ITEMS.bait.delay });
+      this.events.push({ type: 'baitDrop', from: duck, target: aim });
+    } else if (key === 'hook') {
+      this.hooks.push({ from: duck, target: aim, t: 0 });
+      duck.vs += 5;
+      aim.vs = Math.max(0, aim.vs - 6);
+      aim.slow = Math.max(aim.slow, 1.2);
+      aim.turbo = aim.boost = 0;
+      aim.wobbleCooldown = 0;
+      this.wobble(aim, 3.5);
+      this.recordHarm(aim, duck);
+      this.#quip(aim, 'zap');
+      this.events.push({ type: 'hook', from: duck, target: aim });
     } else if (key === 'zap') {
       const targets = this.ducks
         .filter((d) => d !== duck && !d.finishRank && d.giant <= 0 && d.s > duck.s && d.s - duck.s < ITEMS.zap.range)
@@ -805,6 +1138,7 @@ export class Race {
         target.wobbleCooldown = 0;
         this.wobble(target, 3.5);
         this.#quip(target, 'zap');
+        this.recordHarm(target, duck);
       }
       this.events.push({ type: 'zap', from: duck, targets });
     }
@@ -829,6 +1163,7 @@ export class Race {
       this.wobble(target, 3);
     }
     this.#quip(target, 'zap');
+    this.recordHarm(target, duck);
     this.events.push({ type: 'ink', from: duck, target });
   }
 
@@ -852,6 +1187,7 @@ export class Race {
       d.stun = stun;
       d.wobbleCooldown = 0;
       this.wobble(d, 3.8);
+      this.recordHarm(d, duck);
       hits++;
     }
     this.wobble(duck, 2.5);
@@ -951,6 +1287,7 @@ export class Race {
         hit.turbo = hit.boost = 0;
         hit.slow = ITEMS.soap.slow;
         this.#quip(hit, 'soap');
+        this.recordHarm(hit, soap.owner);
         this.events.push({ type: 'crash', position: hit.position.clone(), player: hit.isPlayer });
       }
       if (hit || soap.age > ITEMS.soap.life) this.soaps.splice(i, 1);
