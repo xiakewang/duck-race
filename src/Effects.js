@@ -436,11 +436,31 @@ export class Effects {
       }
     }
 
-    // 特别皮肤尾流(选装界面里也播放，方便预览)
+    // 特别皮肤尾流(选装界面里也播放，方便预览)；普通皮肤在大厅也散发微光水泡拖尾
     const { player, partner } = race;
     for (const duck of [player, partner]) {
       if (!duck || (menu && duck !== player)) continue;
       if (SKINS[duck.skin].special) emitTrail(this.particles, duck, trailKeyOf(duck), dt, time);
+      else if (menu && Math.random() < dt * 8) {
+        const sin = Math.sin(duck.heading);
+        const cos = Math.cos(duck.heading);
+        const back = (0.75 + Math.random() * 0.3) * duck.size;
+        const side = rand(0.6) * duck.size;
+        this.particles.emit(
+          duck.position.x - sin * back + cos * side,
+          duck.position.y + 0.25 + Math.random() * 0.25,
+          duck.position.z - cos * back - sin * side,
+          {
+            color: pick(['#dff8ff', '#fff3b0', '#8ceeff']),
+            shape: Math.random() < 0.35 ? SHAPE.star : SHAPE.bubble,
+            size: 0.14 + Math.random() * 0.12,
+            life: 0.85,
+            vx: -sin * 0.7 + rand(0.25),
+            vy: 0.35 + Math.random() * 0.35,
+            vz: -cos * 0.7 + rand(0.25)
+          }
+        );
+      }
     }
     if (race.linked && !menu) this.#link(player, partner, time);
     this.#lightning(dt);

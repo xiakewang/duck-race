@@ -1,7 +1,48 @@
 import { defineConfig } from 'vite';
 
+/**
+ * 构建时将打包产出的 CSS 资源直接内联进 index.html，避免移动端弱网下出现无样式 HTML。
+ */
+function inlineCssPlugin() {
+  return {
+    name: 'inline-css-plugin',
+    apply: 'build',
+    enforce: 'post',
+    generateBundle(_, bundle) {
+      const htmlAsset = bundle['index.html'];
+      if (!htmlAsset || htmlAsset.type !== 'asset') return;
+
+      let html = typeof htmlAsset.source === 'string'
+        ? htmlAsset.source
+        : new TextDecoder().decode(htmlAsset.source);
+
+      const usedCssKeys = new Set();
+      html = html.replace(/<link\b[^>]*rel=["']stylesheet["'][^>]*>/gi, (tag) => {
+        const hrefMatch = tag.match(/href=["']([^"']+)["']/i);
+        if (!hrefMatch) return tag;
+        const key = hrefMatch[1].replace(/^(?:\.\/|\/)+/, '');
+        const cssAsset = bundle[key];
+        if (!cssAsset || cssAsset.type !== 'asset') return tag;
+
+        const rawCss = typeof cssAsset.source === 'string'
+          ? cssAsset.source
+          : new TextDecoder().decode(cssAsset.source);
+        const safeCss = rawCss.replace(/<\/style>/gi, '<\\/style>');
+        usedCssKeys.add(key);
+        return `<style>${safeCss}</style>`;
+      });
+
+      for (const key of usedCssKeys) {
+        delete bundle[key];
+      }
+      htmlAsset.source = html;
+    }
+  };
+}
+
 export default defineConfig({
   base: './',
+  plugins: [inlineCssPlugin()],
   // host: 允许手机通过局域网访问；allowedHosts: 允许内网穿透域名访问
   server: { host: true, allowedHosts: true },
   build: {

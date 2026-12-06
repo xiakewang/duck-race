@@ -22,6 +22,40 @@ export class CameraRig {
     this.pull = 0; // 冲刺/巨大化时的后拉量
     this.size = { width: 1, height: 1 };
     this.shift = 0;
+    this.orbitYaw = 0.38;
+    this.orbitPitch = 0.24;
+    this.orbitVelYaw = 0;
+    this.orbitDragging = false;
+    this.orbitIdle = 0;
+    this.drawerShiftTarget = 0;
+    this.drawerShiftCurrent = 0;
+  }
+
+  setDrawerShift(px) {
+    this.drawerShiftTarget = px;
+  }
+
+  orbitStart() {
+    this.orbitDragging = true;
+    this.orbitVelYaw = 0;
+    this.orbitIdle = 0;
+  }
+
+  orbitDrag(dx, dy) {
+    this.orbitYaw -= dx * 0.0085;
+    this.orbitPitch = THREE.MathUtils.clamp(this.orbitPitch + dy * 0.0045, 0.06, 0.56);
+    this.orbitVelYaw = lerp(this.orbitVelYaw, -dx * 0.0085 * 55, 0.45);
+  }
+
+  orbitEnd() {
+    this.orbitDragging = false;
+  }
+
+  resetOrbit() {
+    this.orbitYaw = 0.38;
+    this.orbitPitch = 0.24;
+    this.orbitVelYaw = 0;
+    this.orbitIdle = 0;
   }
 
   resize(width, height) {
@@ -40,12 +74,21 @@ export class CameraRig {
 
   update(player, mode, time, dt, snap = false) {
     if (mode === 'menu') {
-      // 选装界面：绕到鸭子正面缓慢摆动
-      const a = player.heading + Math.sin(time * 0.45) * 0.7;
-      const dist = this.portrait ? 5 : 4.4;
-      this.goalPosition.set(player.position.x + Math.sin(a) * dist, 2.2, player.position.z + Math.cos(a) * dist);
-      // 下方有选装面板：视线压低，让鸭子出现在画面上部
-      this.goalTarget.set(player.position.x, this.portrait ? -1.05 : 0.45, player.position.z);
+      // 大厅实时展示：支持 360° 拖拽旋转视角 + 惯性 + 空闲轻柔巡航
+      if (!this.orbitDragging) {
+        this.orbitYaw += this.orbitVelYaw * dt;
+        this.orbitVelYaw *= Math.exp(-5.5 * dt);
+        this.orbitIdle += dt;
+        if (this.orbitIdle > 2.0 && Math.abs(this.orbitVelYaw) < 0.08) {
+          this.orbitYaw += dt * 0.14;
+        }
+      }
+      const dist = this.portrait ? 5.2 : 4.25;
+      const a = player.heading + this.orbitYaw;
+      const horiz = Math.cos(this.orbitPitch) * dist;
+      const height = 0.85 + Math.sin(this.orbitPitch) * dist + player.waterY * 0.2;
+      this.goalPosition.set(player.position.x + Math.sin(a) * horiz, height, player.position.z + Math.cos(a) * horiz);
+      this.goalTarget.set(player.position.x, 0.58 + player.waterY * 0.15, player.position.z);
       this.followS = player.s;
     } else {
       const countdown = mode === 'countdown';
@@ -66,8 +109,10 @@ export class CameraRig {
       this.track.toWorld(cameraS, lateral * 0.85, this.goalPosition, height + this.lift + this.air * 0.45);
       this.track.toWorld(this.followS + (this.portrait ? 4.5 : 5.5), lateral * 0.7, this.goalTarget, countdown ? 2.6 : 0.4 + this.air * 0.65);
     }
-    // 横屏选装时面板占右侧，把画面中心左移，鸭子不被挡住
-    const shift = mode === 'menu' && !this.portrait ? Math.round(Math.min(420, this.size.width * 0.52) / 2) : 0;
+    // 右侧工坊抽屉展开时，画面中心平滑左移让鸭子不被遮挡；关闭时居中展示
+    const wantedShift = mode === 'menu' && !this.portrait ? this.drawerShiftTarget : 0;
+    this.drawerShiftCurrent = snap ? wantedShift : damp(this.drawerShiftCurrent, wantedShift, 9, dt);
+    const shift = Math.abs(this.drawerShiftCurrent) < 0.5 ? 0 : Math.round(this.drawerShiftCurrent);
     if (shift !== this.shift) {
       this.shift = shift;
       const { width, height } = this.size;
@@ -75,7 +120,8 @@ export class CameraRig {
       else this.camera.clearViewOffset();
     }
     // 比赛中 followS 已经做过平滑，机位这里跟得紧，避免高速下越落越远
-    const k = snap ? 1 : 1 - Math.exp(-(mode === 'race' ? 18 : 3.5) * dt);
+    const speedK = mode === 'menu' && this.orbitDragging ? 24 : mode === 'race' ? 18 : 5.5;
+    const k = snap ? 1 : 1 - Math.exp(-speedK * dt);
     this.position.lerp(this.goalPosition, k);
     this.target.lerp(this.goalTarget, k);
     this.camera.position.copy(this.position);

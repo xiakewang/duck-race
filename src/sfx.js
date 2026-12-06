@@ -1,7 +1,15 @@
 // 极简音效(WebAudio 合成，无需资源文件)：滑稽的“滑哨 + 木鱼”用于大冤种播报
 let ctx = null;
+let muted = false;
+
+try {
+  muted = localStorage.getItem('duck-muted') === '1';
+} catch {
+  muted = false;
+}
 
 function audio() {
+  if (muted) return null;
   try {
     ctx ??= new (window.AudioContext || window.webkitAudioContext)();
     if (ctx.state === 'suspended') ctx.resume();
@@ -9,6 +17,31 @@ function audio() {
   } catch {
     return null;
   }
+}
+
+export function isMuted() {
+  return muted;
+}
+
+export function setMuted(value) {
+  muted = Boolean(value);
+  try {
+    localStorage.setItem('duck-muted', muted ? '1' : '0');
+  } catch {
+    // 隐私模式忽略本地持久化
+  }
+  if (!ctx) return muted;
+  try {
+    if (muted && ctx.state === 'running') ctx.suspend();
+    else if (!muted && ctx.state === 'suspended') ctx.resume();
+  } catch {
+    // 忽略状态切换异常
+  }
+  return muted;
+}
+
+export function toggleMute() {
+  return setMuted(!muted);
 }
 
 function tone(c, { type = 'sine', from, to, start, length, gain = 0.18 }) {
@@ -39,4 +72,10 @@ export function ding() {
   const c = audio();
   if (!c) return;
   tone(c, { type: 'sine', from: 880, to: 1320, start: c.currentTime, length: 0.25, gain: 0.12 });
+}
+
+export function clickSfx() {
+  const c = audio();
+  if (!c) return;
+  tone(c, { type: 'sine', from: 560, to: 820, start: c.currentTime, length: 0.08, gain: 0.06 });
 }

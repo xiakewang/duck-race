@@ -8,7 +8,11 @@ const STAMPS_OWNED = 5; // 占位数据
 const pickKeys = (dictionary, keys) => Object.fromEntries(keys.map((k) => [k, dictionary[k]]));
 
 export class UI {
-  constructor({ onStart, onRestart, onTurbo, onShock, onItem, onDrift, onLookChange, onName, onCourse }) {
+  constructor({ onStart, onNatureStart, onRestart, onTurbo, onShock, onItem, onDrift, onLookChange, onName, onRandomName, onCourse, onDrawerToggle, onMuteToggle }) {
+    this.onDrawerToggle = onDrawerToggle;
+    this.drawerOpen = false;
+    this.scrollers = [];
+
     this.rows = Array.from({ length: 4 }, (_, i) => {
       const li = document.createElement('li');
       li.innerHTML = `<b>${i + 1}</b><span></span>`;
@@ -27,7 +31,27 @@ export class UI {
 
     this.#buildMenu(onLookChange, onName, onCourse);
     $('start-btn').addEventListener('click', onStart);
+    $('nature-start-btn').addEventListener('click', () => onNatureStart?.());
     $('again-btn').addEventListener('click', onRestart);
+    $('mute-btn').addEventListener('click', () => onMuteToggle?.());
+    $('random-name-btn').addEventListener('click', () => {
+      const btn = $('random-name-btn');
+      btn.classList.remove('spin');
+      void btn.offsetWidth;
+      btn.classList.add('spin');
+      onRandomName?.();
+    });
+    $('workshop-btn').addEventListener('click', () => this.setDrawerOpen(!this.drawerOpen));
+    $('workshop-close').addEventListener('click', () => this.setDrawerOpen(false));
+    $('drawer-done').addEventListener('click', () => this.setDrawerOpen(false));
+    $('daily-pill').addEventListener('click', () => this.setDailyOpen(true));
+    $('daily-close').addEventListener('click', () => this.setDailyOpen(false));
+    $('daily-backdrop').addEventListener('click', () => this.setDailyOpen(false));
+    addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      if (!$('daily-modal').hidden) this.setDailyOpen(false);
+      else if (this.drawerOpen) this.setDrawerOpen(false);
+    });
 
     $('total').textContent = RACE.duckCount;
     this.skills = { turbo: onTurbo, shock: onShock, item: onItem };
@@ -84,7 +108,7 @@ export class UI {
 
   #buildMenu(onChange, onName, onCourse) {
     const groups = [];
-    const scrollers = [];
+    const scrollers = this.scrollers;
     // picked(key) 判断是否选中；pick(key) 修改 PLAYER
     const row = (id, options, picked, pick) => {
       const scroller = new Scroller($(id));
@@ -164,9 +188,40 @@ export class UI {
     input.addEventListener('keydown', (e) => e.code === 'Enter' && input.blur());
   }
 
+  syncScrollers() {
+    for (const scroller of this.scrollers) scroller.sync();
+  }
+
+  setDrawerOpen(open) {
+    this.drawerOpen = Boolean(open);
+    const drawer = $('workshop-drawer');
+    drawer.classList.toggle('open', this.drawerOpen);
+    drawer.setAttribute('aria-hidden', String(!this.drawerOpen));
+    $('workshop-btn').setAttribute('aria-expanded', String(this.drawerOpen));
+    document.body.classList.toggle('drawer-open', this.drawerOpen);
+    this.onDrawerToggle?.(this.drawerOpen);
+    if (this.drawerOpen) requestAnimationFrame(() => this.syncScrollers());
+  }
+
+  setDailyOpen(open) {
+    $('daily-modal').hidden = !open;
+  }
+
+  setMuted(muted) {
+    const btn = $('mute-btn');
+    btn.setAttribute('aria-pressed', String(muted));
+    btn.dataset.muted = muted ? '1' : '0';
+  }
+
+  setName(name) {
+    $('name-input').value = name === '我' ? '' : name;
+  }
+
   setMode(mode) {
     document.body.dataset.mode = mode;
-    if (mode !== 'race') {
+    if (mode !== 'menu') {
+      if (this.drawerOpen) this.setDrawerOpen(false);
+      this.setDailyOpen(false);
       this.speed(0);
       this.driftArc(null);
     }

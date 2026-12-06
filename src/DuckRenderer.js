@@ -264,7 +264,7 @@ export class DuckRenderer {
       dummy.rotation.set(0, duck.heading, 0);
       dummy.scale.setScalar(duck.size);
       dummy.updateMatrix();
-      const strength = THREE.MathUtils.clamp((duck.vs - 3) / 14, 0, 1) * (duck.turbo > 0 ? 1.5 : 0.8);
+      const strength = menuFocus && duck.isPlayer ? 0.28 : THREE.MathUtils.clamp((duck.vs - 3) / 14, 0, 1) * (duck.turbo > 0 ? 1.5 : 0.8);
       if (duck.lift < 0.4) this.wakes.push(dummy.matrix, strength, duck.isPlayer && !menuFocus);
 
       dummy.position.copy(duck.position);

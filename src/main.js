@@ -6,8 +6,8 @@ import { Extras } from './UiExtras.js';
 import { TouchControls } from './Controls.js';
 import { dailyStatus, register, loadEntries, awardFor, cloudEnabled } from './Daily.js';
 import { REWARDS } from './Diy.js';
-import { sadTrombone, ding } from './sfx.js';
-import { QUIPS } from './names.js';
+import { sadTrombone, ding, isMuted, toggleMute, clickSfx } from './sfx.js';
+import { QUIPS, randomNick } from './names.js';
 import { ItemBoxes } from './ItemBoxes.js';
 import { Track } from './Track.js';
 import { DuckFactory, createStudioEnvironment } from './DuckFactory.js';
@@ -89,18 +89,61 @@ function updateDrift() {
   race.input.swipe = race.input.drift ? touchDrift.swipe || canvasSwipe : 0;
 }
 
+function requestLandscapeFullscreen() {
+  if (!touchOn) return;
+  const el = document.documentElement;
+  try {
+    if (!document.fullscreenElement) {
+      const req = el.requestFullscreen || el.webkitRequestFullscreen || el.msRequestFullscreen;
+      req?.call(el)?.catch?.(() => {});
+    }
+  } catch {
+    // 部分移动浏览器不支持全屏 API
+  }
+  try {
+    screen.orientation?.lock?.('landscape')?.catch?.(() => {});
+  } catch {
+    // iOS Safari 等环境不支持横屏锁定 API
+  }
+}
+
+function syncDrawerOffset() {
+  const shift = ui?.drawerOpen && innerWidth > innerHeight ? Math.round(Math.min(410, innerWidth * 0.5) / 2) : 0;
+  rig.setDrawerShift(shift);
+  document.documentElement.style.setProperty('--drawer-shift', `${shift}px`);
+}
+
 const ui = new UI({
   onStart() {
     if (mode !== 'menu') return;
     document.activeElement?.blur();
+    if (PLAYER.nature || race.nature) {
+      PLAYER.nature = false;
+      race.nature = false;
+      extras.setNature(false);
+      rebuildRace();
+    }
+    requestLandscapeFullscreen();
     // iOS 的体感授权必须在点击手势里发起
     if (touchOn && controls.mode === 'gyro' && !controls.listening) controls.enableGyro();
+    beginCountdown();
+  },
+  onNatureStart() {
+    if (mode !== 'menu') return;
+    document.activeElement?.blur();
+    PLAYER.nature = true;
+    race.nature = true;
+    extras.setNature(true);
+    rebuildRace();
+    requestLandscapeFullscreen();
     beginCountdown();
   },
   onRestart() {
     ui.clearInk();
     const wasDaily = Boolean(race.daily);
     if (wasDaily) leaveDaily();
+    PLAYER.nature = false;
+    race.nature = false;
     race.reset();
     if (wasDaily) river.rebuild();
     else river.buildZones();
@@ -108,14 +151,18 @@ const ui = new UI({
     ducks.relabel(race.ducks[1]);
     resetSpectate();
     finishWait = 0;
-    extras.setNature(race.nature);
+    extras.setNature(false);
     ducks.reset(race.ducks);
     effects.reset();
     ui.clearRoll();
     ui.hideResult();
     ui.countdown('');
+    rig.resetOrbit();
+    ui.setDrawerOpen(false);
+    ui.setDailyOpen(false);
     mode = 'menu';
     ui.setMode(mode);
+    syncDrawerOffset();
     rig.update(race.player, mode, time, 0, true);
   },
   onTurbo() {
@@ -169,24 +216,59 @@ const ui = new UI({
     } catch {
       // 存不了就只在本局生效
     }
+  },
+  onRandomName() {
+    const nick = randomNick(PLAYER.name);
+    ui.setName(nick);
+    PLAYER.name = nick;
+    race.player.name = nick;
+    ducks.relabel(race.player);
+    race.player.spring.trigger(2.4);
+    clickSfx();
+    try {
+      localStorage.setItem('duck-name', nick);
+    } catch {
+      // 存不了就只在本局生效
+    }
+  },
+  onDrawerToggle(open) {
+    syncDrawerOffset();
+    if (open) clickSfx();
+  },
+  onMuteToggle() {
+    const m = toggleMute();
+    ui.setMuted(m);
+    if (!m) clickSfx();
+    ui.toast(m ? '全局音效：静音' : '全局音效：开启');
   }
 });
+
+const updateCtlButtons = (m) => {
+  const label = m === 'gyro' ? '体感' : '滑屏';
+  const raceBtn = document.getElementById('ctl-mode');
+  if (raceBtn) {
+    raceBtn.dataset.mode = m;
+    raceBtn.textContent = label;
+  }
+  const lobbyBtn = document.getElementById('lobby-ctl-mode');
+  if (lobbyBtn) lobbyBtn.dataset.mode = m;
+  const lobbyLabel = document.getElementById('lobby-ctl-label');
+  if (lobbyLabel) lobbyLabel.textContent = label;
+};
 
 const controls = new TouchControls({
   race,
   isTouch: touchOn,
   toast: (text) => ui.toast(text),
-  onModeChange(m) {
-    const button = document.getElementById('ctl-mode');
-    button.dataset.mode = m;
-    button.textContent = m === 'gyro' ? '体感' : '滑屏';
-  }
+  onModeChange: updateCtlButtons
 });
-document.getElementById('ctl-mode').dataset.mode = 'gyro';
-document.getElementById('ctl-mode').addEventListener('click', async () => {
+updateCtlButtons('gyro');
+const toggleCtlMode = async () => {
   const ok = await controls.toggle();
   if (ok) ui.toast(controls.mode === 'gyro' ? '体感转向：左右倾斜手机' : '滑屏转向：按住左/右半屏');
-});
+};
+document.getElementById('ctl-mode').addEventListener('click', toggleCtlMode);
+document.getElementById('lobby-ctl-mode').addEventListener('click', toggleCtlMode);
 document.getElementById('cast-btn').addEventListener('click', () => {
   const key = ui.castKey();
   if (key) ui.press(key);
@@ -230,7 +312,15 @@ const raycaster = new THREE.Raycaster();
 const pointer = new THREE.Vector2();
 const hitSphere = new THREE.Sphere(new THREE.Vector3(), 0.85);
 const canvas = renderer.domElement;
+let orbitDrag = null; // { id, x, y, moved }
 canvas.addEventListener('pointerdown', (e) => {
+  if (mode === 'menu') {
+    if (orbitDrag) return;
+    orbitDrag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
+    rig.orbitStart();
+    canvas.setPointerCapture(e.pointerId);
+    return;
+  }
   if (auto() && spectate === 'pick' && mode !== 'menu') {
     // 点击切换观赛对象：点到哪只鸭看哪只，点空地则切到下一名
     const hit = pickDuckAt(e.clientX, e.clientY);
@@ -254,6 +344,15 @@ canvas.addEventListener('pointerdown', (e) => {
   canvas.setPointerCapture(e.pointerId);
 });
 canvas.addEventListener('pointermove', (e) => {
+  if (orbitDrag && e.pointerId === orbitDrag.id) {
+    const dx = e.clientX - orbitDrag.x;
+    const dy = e.clientY - orbitDrag.y;
+    if (Math.abs(dx) > 2 || Math.abs(dy) > 2) orbitDrag.moved = true;
+    orbitDrag.x = e.clientX;
+    orbitDrag.y = e.clientY;
+    rig.orbitDrag(dx, dy);
+    return;
+  }
   controls.pointerMove(e);
   if (!drag || e.pointerId !== drag.id) return;
   drag.now = e.clientX;
@@ -274,6 +373,21 @@ canvas.addEventListener('pointermove', (e) => {
   if (Math.abs(wanted) > half) drag.x = e.clientX - ((race.input.target - drag.from) / (half * 2)) * span;
 });
 const endDrag = (e) => {
+  if (orbitDrag && e.pointerId === orbitDrag.id) {
+    const tapped = !orbitDrag.moved;
+    orbitDrag = null;
+    rig.orbitEnd();
+    if (tapped && mode === 'menu') {
+      pointer.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+      raycaster.setFromCamera(pointer, rig.camera);
+      hitSphere.center.copy(race.player.position).y += 0.8;
+      if (raycaster.ray.intersectsSphere(hitSphere)) {
+        race.player.spring.trigger(3.2);
+        clickSfx();
+      }
+    }
+    return;
+  }
   if (!drag || e.pointerId !== drag.id) return;
   drag = null;
   race.input.target = null;
@@ -285,6 +399,10 @@ addEventListener('blur', () => {
   held.clear();
   updateAxis();
   drag = null;
+  if (orbitDrag) {
+    orbitDrag = null;
+    rig.orbitEnd();
+  }
   race.input.target = null;
   shiftHeld = false;
   touchDrift.held = false;
@@ -294,8 +412,10 @@ addEventListener('blur', () => {
 function resize() {
   renderer.setSize(innerWidth, innerHeight);
   rig.resize(innerWidth, innerHeight);
+  syncDrawerOffset();
 }
 addEventListener('resize', resize);
+addEventListener('orientationchange', () => setTimeout(resize, 150));
 resize();
 
 // 帧率偏低时自动降分辨率
@@ -360,6 +480,8 @@ async function startDaily(simulated) {
   const status = dailyStatus();
   if (!simulated && !status.open) return;
   document.activeElement?.blur();
+  ui.setDailyOpen(false);
+  requestLandscapeFullscreen();
   const entries = await loadEntries(status.raceKey);
   if (mode !== 'menu') return;
   savedCourse = COURSE.key;
@@ -637,6 +759,7 @@ setInterval(() => mode === 'menu' && extras.tickDaily(), 1000);
 
 ducks.reset(race.ducks);
 loading.remove();
+ui.setMuted(isMuted());
 ui.setMode(mode);
 ui.update(race);
 rig.update(race.player, mode, 0, 0, true);

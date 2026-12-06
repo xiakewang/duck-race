@@ -4,8 +4,12 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#a9e1ff" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🦆</text></svg>" />
   <title>3D 小黄鸭河道漂流赛</title>
+  <link rel="stylesheet" href="/src/style.css" />
 </head>
 <body data-mode="menu">
   <div id="app"></div>
@@ -16,6 +20,7 @@
   <div id="victim" role="status" aria-live="assertive"></div>
 
   <div id="hud">
+    <!-- 比赛 HUD -->
     <section id="status" class="panel race-only">
       <div class="my-rank">第 <strong id="my-rank">-</strong> / <span id="total">80</span> 名</div>
       <div class="progress"><div id="progress-fill"></div><span id="progress-duck">🦆</span></div>
@@ -46,7 +51,7 @@
     <div id="countdown" aria-live="assertive"></div>
     <div id="banner" aria-live="polite"></div>
 
-    <svg id="drift-arc" viewBox="0 0 60 90" aria-hidden="true">
+    <svg id="drift-arc" width="60" height="90" viewBox="0 0 60 90" fill="none" aria-hidden="true" style="display:none;width:60px;height:90px">
       <path class="track" d="M12 8 C54 24 54 66 12 82" pathLength="100" />
       <path class="fill" d="M12 82 C54 66 54 24 12 8" pathLength="100" />
     </svg>
@@ -73,62 +78,203 @@
       </div>
     </footer>
 
-    <section id="menu" class="panel">
-      <h1>小黄鸭漂流赛</h1>
-      <section id="daily-card" aria-label="每日全球大漂流">
-        <div class="daily-head"><strong>🌍 每日全球大漂流</strong><span id="daily-date"></span></div>
-        <p id="daily-time"></p>
-        <p id="daily-count"></p>
-        <div class="daily-actions">
-          <button id="daily-join" type="button">报名参战</button>
-          <button id="daily-go" type="button" class="go">观看今日赛况与领奖</button>
-        </div>
-        <button id="daily-sim" type="button" class="sim">立即模拟今日开赛(测试)</button>
-        <p id="daily-note"></p>
-      </section>
-      <div class="picker mode-row"><b>模式</b>
-        <label class="switch"><input id="nature-toggle" type="checkbox" /><span>纯自然漂流(自动观赛整活)</span></label>
-      </div>
-      <details id="names-box">
-        <summary>批量起名(5~80 个，换行或逗号分隔)</summary>
-        <textarea id="names-input" rows="3" spellcheck="false" placeholder="例：小明, 小红&#10;阿花&#10;老王 …"></textarea>
-        <p id="names-hint" class="note"></p>
-      </details>
-      <label class="name-row"><b>昵称</b><input id="name-input" type="text" maxlength="8" placeholder="我" autocomplete="off" spellcheck="false" /></label>
-      <div class="picker"><b>造型</b><div id="model-picker"></div></div>
-      <div class="picker"><b>赛程</b><div id="course-picker"></div></div>
-
-      <div class="tabs" role="tablist">
-        <button type="button" role="tab" data-tab="special">✨ 特别限定</button>
-        <button type="button" role="tab" data-tab="couple">💕 情侣CP</button>
-        <button type="button" role="tab" data-tab="normal">配色质感</button>
-        <button type="button" role="tab" data-tab="acc">头饰配饰</button>
-        <button type="button" role="tab" data-tab="diy">🎨 DIY工坊</button>
-      </div>
-      <div class="tab-panels">
-        <div class="tab-panel" data-panel="special">
-          <div class="picker"><b>限定</b><div id="special-picker"></div></div>
-          <p class="note">整套接管材质、专属部件与尾流粒子 · 左右翻页看全部</p>
-        </div>
-        <div class="tab-panel" data-panel="couple">
-          <div class="picker"><b>CP</b><div id="couple-picker"></div></div>
-          <p class="note">开局会出现“我的CP”，靠近 6 米内触发甜蜜加速</p>
-        </div>
-        <div class="tab-panel" data-panel="normal">
-          <div class="picker" id="finish-row"><b>质感</b><div id="finish-picker"></div></div>
-          <div class="picker"><b>配色</b><div id="skin-picker"></div></div>
-        </div>
-        <div class="tab-panel" data-panel="diy" id="diy-panel"></div>
-        <div class="tab-panel" data-panel="acc">
-          <div class="picker"><b>配饰</b><div id="acc-picker"></div></div>
-          <p class="note">同一部位只能戴一件，再点一次摘下</p>
+    <!-- Live 3D 实时展示大厅：4 组精简悬浮组件 -->
+    <!-- 1. 左上角：立体 Logo + 全局静音 + 体感/滑屏切换 -->
+    <header id="lobby-tl" class="menu-only">
+      <div id="lobby-logo">
+        <span class="logo-badge" aria-hidden="true">
+          <svg width="28" height="28" viewBox="0 0 32 32" fill="none">
+            <circle cx="16" cy="17" r="11" fill="#FFD21F" stroke="#FFFFFF" stroke-width="2.2" />
+            <ellipse cx="22.5" cy="18.5" rx="5.5" ry="3.2" fill="#FF7E1F" stroke="#B84B00" stroke-width="1.2" />
+            <circle cx="18.5" cy="13.5" r="2" fill="#17324D" />
+            <circle cx="19.1" cy="12.9" r="0.7" fill="#FFFFFF" />
+            <path d="M9 17.5C9.5 14.5 13 14.5 14.5 17C12.5 19.2 9.5 19.2 9 17.5Z" fill="#FFE866" />
+          </svg>
+        </span>
+        <div class="logo-text">
+          <h1>小黄鸭漂流赛</h1>
+          <span class="logo-sub">LIVE 3D RIVER</span>
         </div>
       </div>
+      <div id="lobby-utils">
+        <button id="mute-btn" class="glass-btn icon-btn" type="button" aria-label="全局音效开关" aria-pressed="false" data-muted="0" title="全局音效开关">
+          <svg class="icon-sound-on" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" fill-opacity="0.2" />
+            <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+            <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+          </svg>
+          <svg class="icon-sound-off" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor" fill-opacity="0.15" />
+            <line x1="22" y1="9" x2="16" y2="15" />
+            <line x1="16" y1="9" x2="22" y2="15" />
+          </svg>
+        </button>
+        <button id="lobby-ctl-mode" class="glass-btn chip-btn" type="button" data-mode="gyro" aria-label="切换体感或滑屏操控">
+          <svg class="icon-gyro" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="6" y="3" width="12" height="18" rx="3" />
+            <line x1="11" y1="17" x2="13" y2="17" />
+            <path d="M2 10c-.6 1.3-.6 2.7 0 4M22 10c.6 1.3.6 2.7 0 4" />
+          </svg>
+          <svg class="icon-swipe" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M7 11V6a2 2 0 1 1 4 0v5" />
+            <path d="M11 10V4a2 2 0 1 1 4 0v6" />
+            <path d="M15 10V6a2 2 0 1 1 4 0v7a6 6 0 0 1-6 6h-2a5 5 0 0 1-4.5-2.8L4.2 12.6a1.8 1.8 0 0 1 2.8-2.1L7 11Z" />
+          </svg>
+          <span id="lobby-ctl-label">体感</span>
+        </button>
+      </div>
+    </header>
 
-      <p class="hint">A/D 变道 · Shift+A/D 漂移 · 空格冲刺 · Q 震波 · E 道具</p>
-      <button id="start-btn" class="primary" type="button">开始漂流</button>
-    </section>
+    <!-- 2. 右上角：每日全球大漂流倒计时胶囊入口 -->
+    <div id="lobby-tr" class="menu-only">
+      <button id="daily-pill" type="button" aria-haspopup="dialog" aria-controls="daily-modal">
+        <span class="pill-dot" aria-hidden="true"></span>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="9" />
+          <ellipse cx="12" cy="12" rx="4" ry="9" />
+          <line x1="3" y1="12" x2="21" y2="12" />
+        </svg>
+        <span class="pill-main">
+          <span class="pill-title">每日全球大漂流</span>
+          <span id="daily-pill-timer">--:--:--</span>
+        </span>
+        <span id="daily-pill-badge" hidden>已报名</span>
+      </button>
+    </div>
 
+    <!-- 3. 鸭子正下方：可直接编辑的昵称输入框 + 随机昵称骰子 -->
+    <div id="lobby-name-bar" class="menu-only" aria-label="玩家昵称">
+      <span class="drag-hint" aria-hidden="true">👆 拖拽 360° 赏鸭</span>
+      <div class="name-pill">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 20h9" />
+          <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+        </svg>
+        <input id="name-input" type="text" maxlength="8" placeholder="点击起名" autocomplete="off" spellcheck="false" aria-label="玩家昵称" />
+        <button id="random-name-btn" type="button" aria-label="随机生成昵称" title="随机昵称">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="3" width="18" height="18" rx="4" />
+            <circle cx="8.5" cy="8.5" r="1.2" fill="currentColor" />
+            <circle cx="15.5" cy="8.5" r="1.2" fill="currentColor" />
+            <circle cx="12" cy="12" r="1.2" fill="currentColor" />
+            <circle cx="8.5" cy="15.5" r="1.2" fill="currentColor" />
+            <circle cx="15.5" cy="15.5" r="1.2" fill="currentColor" />
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- 4. 右下角：大号开始漂流主按钮 + 换装/DIY工坊 & 纯自然观赛次级按钮 -->
+    <div id="lobby-br" class="menu-only">
+      <div class="lobby-sub-actions">
+        <button id="workshop-btn" class="glass-btn sub-btn" type="button" aria-expanded="false" aria-controls="workshop-drawer">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="13.5" cy="6.5" r="0.8" fill="currentColor" />
+            <circle cx="17.5" cy="10.5" r="0.8" fill="currentColor" />
+            <circle cx="8.5" cy="7.5" r="0.8" fill="currentColor" />
+            <circle cx="6.5" cy="12.5" r="0.8" fill="currentColor" />
+            <path d="M12 2a10 10 0 0 0 0 20c1.4 0 2-.9 2-2 0-.5-.2-.9-.5-1.3-.3-.4-.5-.8-.5-1.3 0-1.1.9-2 2-2h2.3A4.7 4.7 0 0 0 22 10.7C22 5.9 17.5 2 12 2Z" />
+          </svg>
+          <span>换装 / DIY工坊</span>
+        </button>
+        <button id="nature-start-btn" class="glass-btn sub-btn" type="button">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M2 12s3.8-7 10-7 10 7 10 7-3.8 7-10 7-10-7-10-7Z" />
+            <circle cx="12" cy="12" r="3" />
+          </svg>
+          <span>纯自然观赛</span>
+        </button>
+      </div>
+      <button id="start-btn" class="primary lobby-start" type="button">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <polygon points="6 4 20 12 6 20 6 4" />
+        </svg>
+        <span>开始漂流</span>
+      </button>
+    </div>
+
+    <!-- 右侧滑出换装/DIY工坊半透明抽屉（默认完全收起） -->
+    <aside id="workshop-drawer" class="menu-only" aria-label="换装与DIY工坊" aria-hidden="true">
+      <div class="drawer-head">
+        <strong>🎨 换装 / DIY 工坊</strong>
+        <button id="workshop-close" type="button" aria-label="收起工坊">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="drawer-body">
+        <div class="picker"><b>造型</b><div id="model-picker"></div></div>
+        <div class="picker"><b>赛程</b><div id="course-picker"></div></div>
+
+        <div class="tabs" role="tablist">
+          <button type="button" role="tab" data-tab="special">✨ 特别限定</button>
+          <button type="button" role="tab" data-tab="couple">💕 情侣CP</button>
+          <button type="button" role="tab" data-tab="normal">配色质感</button>
+          <button type="button" role="tab" data-tab="acc">头饰配饰</button>
+          <button type="button" role="tab" data-tab="diy">🎨 DIY工坊</button>
+        </div>
+
+        <div class="tab-panels">
+          <div class="tab-panel" data-panel="special">
+            <div class="picker"><b>限定</b><div id="special-picker"></div></div>
+            <p class="note">整套接管材质、专属部件与尾流粒子 · 左右翻页看全部</p>
+          </div>
+          <div class="tab-panel" data-panel="couple">
+            <div class="picker"><b>CP</b><div id="couple-picker"></div></div>
+            <p class="note">开局会出现“我的CP”，靠近 6 米内触发甜蜜加速</p>
+          </div>
+          <div class="tab-panel" data-panel="normal">
+            <div class="picker" id="finish-row"><b>质感</b><div id="finish-picker"></div></div>
+            <div class="picker"><b>配色</b><div id="skin-picker"></div></div>
+          </div>
+          <div class="tab-panel" data-panel="diy" id="diy-panel"></div>
+          <div class="tab-panel" data-panel="acc">
+            <div class="picker"><b>配饰</b><div id="acc-picker"></div></div>
+            <p class="note">同一部位只能戴一件，再点一次摘下</p>
+          </div>
+        </div>
+
+        <details id="names-box">
+          <summary>批量起名(5~80 个，换行或逗号分隔)</summary>
+          <textarea id="names-input" rows="3" spellcheck="false" placeholder="例：小明, 小红&#10;阿花&#10;老王 …"></textarea>
+          <p id="names-hint" class="note"></p>
+        </details>
+      </div>
+
+      <div class="drawer-foot">
+        <p class="hint">A/D 变道 · Shift+A/D 漂移 · 空格冲刺 · Q 震波 · E 道具</p>
+        <button id="drawer-done" class="primary drawer-done-btn" type="button">完成换装</button>
+      </div>
+    </aside>
+
+    <!-- 每日全球大漂流弹窗（点击右上角胶囊才弹出） -->
+    <div id="daily-modal" class="menu-only" role="dialog" aria-modal="true" aria-labelledby="daily-modal-title" hidden>
+      <div id="daily-backdrop"></div>
+      <div class="daily-dialog">
+        <button id="daily-close" type="button" aria-label="关闭弹窗">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+        <section id="daily-card" aria-label="每日全球大漂流">
+          <div class="daily-head"><strong id="daily-modal-title">🌍 每日全球大漂流</strong><span id="daily-date"></span></div>
+          <p id="daily-time"></p>
+          <p id="daily-count"></p>
+          <div class="daily-actions">
+            <button id="daily-join" type="button">报名参战</button>
+            <button id="daily-go" type="button" class="go">观看今日赛况与领奖</button>
+          </div>
+          <button id="daily-sim" type="button" class="sim">立即模拟今日开赛(测试)</button>
+          <p id="daily-note"></p>
+        </section>
+      </div>
+    </div>
+
+    <!-- 比赛结束结算面板 -->
     <section id="result" class="panel" hidden>
       <p>冲线啦！</p>
       <strong id="result-rank"></strong>
@@ -137,6 +283,26 @@
       <p id="awards" hidden></p>
       <button id="again-btn" class="primary" type="button">再来一局</button>
     </section>
+  </div>
+
+  <!-- 移动端竖屏强制横屏拦截遮罩（@media (orientation: portrait) 自动显示） -->
+  <div id="portrait-guard" role="dialog" aria-modal="true" aria-label="横屏游玩提示">
+    <div class="guard-card">
+      <div class="rotate-phone" aria-hidden="true">
+        <svg width="84" height="84" viewBox="0 0 84 84" fill="none">
+          <path d="M58 18A22 22 0 0 1 68 38" stroke="#FFD21F" stroke-width="3.2" stroke-linecap="round" />
+          <polygon points="68,42 63,34 73,34" fill="#FFD21F" />
+          <g class="phone-body">
+            <rect x="26" y="16" width="32" height="52" rx="6" fill="rgba(255,255,255,0.16)" stroke="#FFFFFF" stroke-width="3" />
+            <rect x="30" y="22" width="24" height="36" rx="2.5" fill="rgba(169,225,255,0.28)" />
+            <circle cx="42" cy="62.5" r="2.2" fill="#FFFFFF" />
+            <text x="42" y="45" text-anchor="middle" font-size="16">🦆</text>
+          </g>
+        </svg>
+      </div>
+      <h2>请将手机横过来，开启极速漂流</h2>
+      <p>横屏后自动进入 3D 阳光河道大厅</p>
+    </div>
   </div>
 
   <script type="module" src="/src/main.js"></script>

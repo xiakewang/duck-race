@@ -191,8 +191,10 @@ export class Extras {
 
   #buildMode(onNature, onNames) {
     const toggle = $('nature-toggle');
-    toggle.checked = PLAYER.nature;
-    toggle.addEventListener('change', () => onNature(toggle.checked));
+    if (toggle) {
+      toggle.checked = PLAYER.nature;
+      toggle.addEventListener('change', () => onNature(toggle.checked));
+    }
 
     const input = $('names-input');
     const hint = $('names-hint');
@@ -244,5 +246,12 @@ export class Extras {
     $('daily-note').textContent = cloudEnabled
       ? '云端报名池已连接'
       : `未配置云端：使用本地全服模拟池(${RACE.duckCount} 只种子选手)`;
+
+    const pillTimer = $('daily-pill-timer');
+    if (pillTimer) pillTimer.textContent = status.open ? '已开闸 · 领奖' : formatCountdown(status.countdown);
+    const pill = $('daily-pill');
+    if (pill) pill.dataset.open = status.open ? '1' : '0';
+    const pillBadge = $('daily-pill-badge');
+    if (pillBadge) pillBadge.hidden = !registered;
   }
 }

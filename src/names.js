@@ -19,6 +19,12 @@ export function randomNames(count) {
   return [...names].sort(() => random() - 0.5);
 }
 
+export function randomNick(exclude = '') {
+  const pool = BASE.filter((name) => name !== exclude && name.length <= 8);
+  const list = pool.length ? pool : BASE;
+  return list[Math.floor(Math.random() * list.length)];
+}
+
 // 头顶吐槽气泡
 export const QUIPS = {
   crash: ['别挤呀！', '我晕了…', '看路啊喂！', '碰瓷是吧？', '转圈圈～'],
