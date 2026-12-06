@@ -36,12 +36,13 @@ const models = await loadDuckModels((done, total) => (loading.textContent = `鸭
 
 const isTouch = matchMedia('(pointer: coarse)').matches;
 // 高分屏手机也用原生清晰度，上限 2(3 倍屏渲染 9 倍像素会过载发烫)；帧率持续偏低时由 adaptResolution 自动降档
-const capRatio = () => Math.min(window.devicePixelRatio || 1, 2);
+const capRatio = () => Math.min(window.devicePixelRatio || 1, gfx.maxDpr);
 let maxPixelRatio = capRatio();
 let pixelRatio = maxPixelRatio;
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(pixelRatio);
+renderer.shadowMap.enabled = false; // 不用实时阴影贴图(鸭子靠尾流/水波表现落水)
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.NeutralToneMapping; // 柔和且不偏色，保住鸭身黄/漆面高光层次
 gfx.aniso = Math.min(4, renderer.capabilities.getMaxAnisotropy());
@@ -50,7 +51,7 @@ document.getElementById('app').appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color('#a9e1ff');
-scene.fog = new THREE.Fog('#a9e1ff', 42, 118);
+scene.fog = new THREE.Fog('#a9e1ff', gfx.fog[0], gfx.fog[1]);
 scene.environment = createStudioEnvironment(renderer);
 scene.environmentIntensity = 1.0;
 // 天光 + 水面反上来的青光，让果冻鸭的暗部也透亮
@@ -440,6 +441,7 @@ resize();
 let frames = 0;
 let sampleStart = performance.now();
 function adaptResolution(now) {
+  if (gfx.mobile) return; // 手机固定 1.65x，不再动态降分辨率(降了会发糊)
   frames++;
   if (now - sampleStart < 2000) return;
   const fps = (frames * 1000) / (now - sampleStart);

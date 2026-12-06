@@ -1,7 +1,8 @@
 // 通用发光粒子：一次绘制，形状在片元着色器里画(光点/星芒/爱心/金币/气泡/火花/叶子/浪花/羽毛/方块/飞影/莲花/祥云)
+import { gfx } from './gfx.js';
 import * as THREE from 'three';
 
-const MAX = 1400;
+const MAX = gfx.particles;
 export const SHAPE = { glow: 0, star: 1, heart: 2, coin: 3, bubble: 4, spark: 5, leaf: 6, wave: 7, feather: 8, square: 9, bat: 10, lotus: 11, cloud: 12 };
 
 export class Particles {

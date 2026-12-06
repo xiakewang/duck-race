@@ -337,7 +337,7 @@ export class River {
 
   #chunkWater(s0, s1, group) {
     const half = (s) => this.track.halfAt(s) + 0.45;
-    group.add(new THREE.Mesh(this.#ribbon(s0, s1, (s) => -half(s), half, 20, 0), this.waterMat));
+    group.add(new THREE.Mesh(this.#ribbon(s0, s1, (s) => -half(s), half, gfx.mobile ? 14 : 20, 0), this.waterMat));
   }
 
   // 到中心线的最近距离：只扫描 s 附近 ±240 米的采样点(河道不会和自己的远处相邻——超长赛程的相邻直道相隔 400 m 以上)
@@ -454,7 +454,7 @@ export class River {
   }
 
   #prepareScenery() {
-    const crown = new THREE.IcosahedronGeometry(1, 1);
+    const crown = new THREE.IcosahedronGeometry(1, gfx.mobile ? 0 : 1);
     crown.translate(0, 1.9, 0);
     const trunk = new THREE.CylinderGeometry(0.17, 0.24, 1.4, 6);
     trunk.translate(0, 0.7, 0);
@@ -467,7 +467,7 @@ export class River {
 
   #chunkScenery(start, group) {
     const dummy = new THREE.Object3D();
-    const perChunk = 22;
+    const perChunk = gfx.mobile ? 14 : 22;
     const { palette } = this;
     const crowns = new THREE.InstancedMesh(this.crownGeo, this.crownMat, perChunk);
     const trunks = new THREE.InstancedMesh(this.trunkGeo, this.trunkMat, perChunk);

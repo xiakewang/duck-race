@@ -1,5 +1,6 @@
 // 鸭群渲染：玩家、CP 搭子 + 镜头附近几只用高模单体(MeshPhysical，特别皮肤只出现在这里)；
 // 其余按 造型 × 轻量材质 实例化，颜色走 instanceColor
+import { gfx } from './gfx.js';
 import { proportionOf } from './Diy.js';
 import * as THREE from 'three';
 import { SKINS, ACCESSORIES, RACE, DUCK_MAX } from './config.js';
@@ -12,9 +13,9 @@ import { WakeField } from './River.js';
 const UNIT = [1, 1, 1];
 const HERO_SLOTS = 5; // 玩家 + 4(有 CP 时它占其中一个)
 const BUBBLE_TIME = 1.5;
-const LABEL_LIMIT = 8;
+const LABEL_LIMIT = gfx.mobile ? 5 : 8;
 const LABEL_RANGE = 24;
-const CULL_RANGE = 125;
+const CULL_RANGE = gfx.cull;
 const WAKE_RANGE = 55; // 尾流只给镜头近处的鸭画
 
 const FONT = '600 34px system-ui, "PingFang SC", "Microsoft YaHei", sans-serif';
@@ -322,7 +323,12 @@ export class DuckRenderer {
       }
 
       const closeSq = duck.position.distanceToSquared(camera.position);
-      if (!(duck.isPlayer || duck.isPartner) && closeSq > LABEL_RANGE * LABEL_RANGE * 1.2) continue; // 远处不做昵称牌
+      // 手机：只给玩家、前 3 名、玩家 45 m 内的鸭子建昵称牌，其余一律不建、不更新
+      const top3 = gfx.mobile && duck.rank <= 3;
+      if (!(duck.isPlayer || duck.isPartner)) {
+        if (gfx.mobile && !top3 && duck.position.distanceToSquared(player.position) > 45 * 45) continue;
+        if (!top3 && closeSq > LABEL_RANGE * LABEL_RANGE * 1.2) continue; // 远处不做昵称牌
+      }
       let label = this.labels[duck.id];
       if (!label) {
         label = this.labels[duck.id] = makeLabel(duck);
@@ -344,7 +350,8 @@ export class DuckRenderer {
       } else if (!menuFocus && duck.s > player.s - 3 && duck.position.distanceToSquared(player.position) > 6) {
         // 贴着玩家的鸭不显示昵称，免得盖住自己
         const d = camera.position.distanceToSquared(duck.position);
-        if (d < LABEL_RANGE * LABEL_RANGE) this.nearby.push({ label, d });
+        if (top3) this.nearby.push({ label, d: 0 });
+        else if (d < LABEL_RANGE * LABEL_RANGE) this.nearby.push({ label, d });
       }
     }
 

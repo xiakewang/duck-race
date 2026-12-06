@@ -1,4 +1,5 @@
 // 跟随相机：竖屏更高更远(看得到前方河道)，横屏更低更宽；冲刺拉广角、碰撞轻震
+import { gfx } from './gfx.js';
 import * as THREE from 'three';
 import { RACE } from './config.js';
 
@@ -8,7 +9,7 @@ export class CameraRig {
   constructor(track, arches) {
     this.track = track;
     this.arches = arches;
-    this.camera = new THREE.PerspectiveCamera(50, 1, 0.1, 220);
+    this.camera = new THREE.PerspectiveCamera(50, 1, 0.1, gfx.far);
     this.position = new THREE.Vector3();
     this.target = new THREE.Vector3();
     this.goalPosition = new THREE.Vector3();
