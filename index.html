@@ -319,9 +319,29 @@
       </div>
       <h2>请将手机横过来，开启极速漂流</h2>
       <p>横屏后自动进入 3D 阳光河道大厅</p>
+      <button id="guard-enter" class="guard-enter" type="button">已横屏？点击直接进入</button>
     </div>
   </div>
 
+  <script>
+    // 横竖屏实时检测：宽 >= 高 或 matchMedia 为 landscape 都算横屏；部分手机浏览器上报尺寸有延迟，所以多事件 + 延时复查 + 兜底按钮
+    (function () {
+      var root = document.documentElement;
+      var mq = window.matchMedia('(orientation: landscape)');
+      function check() {
+        var landscape = window.innerWidth >= window.innerHeight || mq.matches;
+        root.setAttribute('data-orient', landscape ? 'landscape' : 'portrait');
+        if (landscape) root.removeAttribute('data-orient-skip');
+      }
+      function later() { check(); setTimeout(check, 120); setTimeout(check, 400); }
+      check();
+      ['resize', 'orientationchange', 'load', 'pageshow'].forEach(function (e) { window.addEventListener(e, later); });
+      document.addEventListener('DOMContentLoaded', later);
+      if (window.visualViewport) window.visualViewport.addEventListener('resize', later);
+      if (mq.addEventListener) mq.addEventListener('change', later);
+      document.getElementById('guard-enter').addEventListener('click', function () { root.setAttribute('data-orient-skip', ''); window.dispatchEvent(new Event('resize')); });
+    })();
+  </script>
   <script type="module" src="/src/main.js"></script>
 </body>
 </html>

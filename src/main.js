@@ -435,6 +435,8 @@ function resize() {
 }
 addEventListener('resize', resize);
 addEventListener('orientationchange', () => setTimeout(resize, 150));
+addEventListener('load', () => setTimeout(resize, 50));
+window.visualViewport?.addEventListener('resize', resize);
 resize();
 
 // 帧率偏低时自动降分辨率
