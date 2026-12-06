@@ -421,11 +421,10 @@ body[data-nature="1"] .touch-only { display: none !important; }
 /* 墨汁弹 */
 #ink { position: fixed; inset: 0; pointer-events: none; overflow: hidden; z-index: 5; }
 #ink i {
-  position: absolute; left: calc(50% + var(--x)); top: calc(46% + var(--y)); width: var(--s); height: var(--s); margin: calc(var(--s) / -2) 0 0 calc(var(--s) / -2);
+  position: absolute; left: var(--px); top: var(--py); width: var(--s); height: var(--s); margin: calc(var(--s) / -2) 0 0 calc(var(--s) / -2);
   border-radius: 46% 54% 52% 48% / 55% 45% 56% 44%; transform: rotate(var(--r)) scale(0);
-  background: radial-gradient(circle at 40% 35%, rgba(34, 28, 46, 0.86), rgba(8, 6, 14, 0.82) 62%, rgba(8, 6, 14, 0.55));
-  box-shadow: 0 10px 0 rgba(6, 4, 12, 0.35), 0 0 30px rgba(8, 6, 14, 0.5);
-  animation: ink var(--d) cubic-bezier(0.2, 0.7, 0.3, 1) forwards;
+  background: radial-gradient(circle at 40% 35%, rgba(34, 28, 46, 0.7), rgba(8, 6, 14, 0.55) 60%, rgba(8, 6, 14, 0));
+  animation: ink var(--d) cubic-bezier(0.2, 0.7, 0.3, 1) forwards; will-change: transform, opacity;
 }
 @keyframes ink {
   0% { transform: rotate(var(--r)) scale(0); opacity: 0.95; }

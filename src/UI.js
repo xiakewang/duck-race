@@ -342,19 +342,26 @@ export class UI {
     el.classList.add('show');
   }
 
-  // 墨汁弹命中玩家：几团半透明黑墨在屏幕中央炸开，慢慢往下流，约 3 秒散去
+  // 墨汁弹命中玩家：墨迹散在屏幕四周边缘(半透明渐变)，中央 45% 区域保持清晰，约 1.8 秒后淡出
   inkSplat() {
     const layer = $('ink');
     layer.replaceChildren();
     const total = ITEMS.ink.splat;
-    for (let i = 0; i < ITEMS.ink.blobs; i++) {
+    const blobs = ITEMS.ink.blobs + 3;
+    for (let i = 0; i < blobs; i++) {
       const blob = document.createElement('i');
-      const size = 150 + Math.random() * 190;
-      blob.style.cssText = `--s:${size}px;--x:${(Math.random() - 0.5) * 46}vw;--y:${(Math.random() - 0.5) * 34}vh;--d:${(0.7 + Math.random() * 0.45) * total}s;--r:${Math.random() * 60 - 30}deg;--drop:${14 + Math.random() * 18}vh;animation-delay:${Math.random() * 0.18}s`;
+      const size = 130 + Math.random() * 170;
+      // 在四条边缘带上取点：x/y 至少有一个落在中央 45% 之外
+      const edge = i % 4;
+      const along = 8 + Math.random() * 84;
+      const depth = Math.random() * 16;
+      const x = edge === 0 ? depth : edge === 1 ? 100 - depth : along;
+      const y = edge === 2 ? depth : edge === 3 ? 100 - depth : along;
+      blob.style.cssText = `--s:${size}px;--px:${x}%;--py:${y}%;--d:${total * 0.6 + Math.random() * 0.2}s;--r:${Math.random() * 60 - 30}deg;--drop:${6 + Math.random() * 8}vh;animation-delay:${Math.random() * 0.12}s`;
       layer.appendChild(blob);
     }
     clearTimeout(this.inkTimer);
-    this.inkTimer = setTimeout(() => layer.replaceChildren(), (total + 1.2) * 1000);
+    this.inkTimer = setTimeout(() => layer.replaceChildren(), 2400);
   }
 
   clearInk() {

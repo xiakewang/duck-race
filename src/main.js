@@ -929,7 +929,7 @@ ui.update(race);
 rig.update(race.player, mode, 0, 0, true);
 
 function tick(now) {
-  const dt = Math.min(Math.max(0, (now - last) / 1000), 0.1);
+  const dt = Math.min(Math.max(0, (now - last) / 1000), 0.033); // 钳制单帧时长，偶发卡帧也不会让鸭群跳变
   last = now;
 
   if (mode === 'countdown') {
@@ -998,7 +998,7 @@ function tick(now) {
   rig.update(focus, inMenu ? 'menu' : mode === 'countdown' ? 'countdown' : 'race', time, dt, jumped);
   boxes.update(time, race.boxes, focus.s);
   effects.update(dt, time, race, renderer.domElement.height, inMenu);
-  ducks.sync(race.ducks, rig.camera, inMenu ? race.player.position : null, time, dt);
+  ducks.sync(race.ducks, rig.camera, inMenu ? race.player.position : null, time, dt, innerHeight);
   renderer.render(scene, rig.camera);
   updateOverlay();
   adaptResolution(now);

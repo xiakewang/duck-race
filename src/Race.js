@@ -13,6 +13,8 @@ const ITEM_KEYS = Object.keys(ITEMS);
 const STEER_SPEED = HANDLING.steerSpeed; // 横向最高速度
 const BOX_RESPAWN = 1.5;
 const ROULETTE = 0.5;
+const SOFT_PUSH = 0.35; // 每步消除的重叠比例
+const MAX_PUSH = 0.045; // 单步最大分离位移(米)
 
 function weighted(weights) {
   let r = random() * Object.values(weights).reduce((a, b) => a + b, 0);
@@ -108,8 +110,8 @@ export class Race {
         skin: asPlayer ? PLAYER.skin : weighted(AI_SKIN_WEIGHTS),
         finish: asPlayer ? PLAYER.finish : weighted(AI_FINISH_WEIGHTS),
         accessories: asPlayer ? [...PLAYER.accessories] : randomAccessories(),
-        s: RACE.startS - row * 1.4 - random() * 0.2,
-        l: (col - (columns - 1) / 2) * 1.5 + (random() - 0.5) * 0.2,
+        s: RACE.startS - row * 1.8 - random() * 0.5,
+        l: (col - (columns - 1) / 2) * 1.9 + (random() - 0.5) * 0.5,
         vs: 0,
         vl: 0,
         pace: (asPlayer ? RACE.playerPace : slow + random() * (fast - slow)) * RACE.paceScale,
@@ -280,6 +282,7 @@ export class Race {
     const zone = (duck.zone = this.track.zoneAt(duck.s, duck.l));
     for (const key of ['turbo', 'nitro', 'boost', 'rapid', 'giant', 'slow', 'stun', 'fenceT']) duck[key] = Math.max(0, duck[key] - dt);
     duck.kick = Math.max(0, duck.kick - dt * 0.9);
+    this.#itemLogic(duck, dt);
 
     // 中心水流快、岸边慢，再叠加每只鸭自己的节奏起伏；追赶系数只作用于基础速度，冲刺漂移照样叠乘
     let target = (duck.pace * (1.05 - 0.1 * (duck.l / half) ** 2) + Math.sin(time * 0.6 + duck.phase) * 0.8) * duck.catchup;
@@ -375,22 +378,23 @@ export class Race {
       }
       if (into > 0) duck.vl = duck.drift ? 0 : -side * clamp(into * 0.5, 0.6, 3.5);
     }
+  }
 
-    // 人机鸭拿到道具后过一会儿随机使用
-    if (duck.item) {
+  // 道具释放：放在 #drive 开头，漂移等分支提前 return 也不会漏掉
+  #itemLogic(duck, dt) {
+    if (duck.item && !duck.finishRank && !duck.captive) {
       duck.itemRoll = Math.max(0, duck.itemRoll - dt);
       if (duck.isPlayer) {
-        // 玩家开了自动放技能(或自然/全服赛托管)：轮盘转完后缓冲 0.3~0.5 s 自动释放。
-        // 缓冲在“开启时”重新起算，不依赖拾取时的旧计时器；倒计时(未开赛)与被抓硬直期间不走这段逻辑
+        // 自动技能(或自然/全服赛托管)：持有道具且正常竞速时，缓冲 0.4 s 后自动释放并清空道具槽
         if (this.#auto(duck)) {
           if (!duck.autoArmed) {
             duck.autoArmed = true;
-            duck.itemTimer = 0.3 + random() * 0.2;
+            duck.itemTimer = 0.4;
           }
-          if (duck.itemRoll <= 0 && (duck.itemTimer -= dt) <= 0) this.#useItem(duck);
+          if ((duck.itemTimer -= dt) <= 0 && duck.itemRoll <= 0) this.#useItem(duck);
         } else duck.autoArmed = false;
       } else if ((duck.itemTimer -= dt) <= 0) this.#useItem(duck);
-    } else duck.autoArmed = false;
+    } else if (!duck.item) duck.autoArmed = false;
   }
 
   // 按名次与到第 1 名的距离决定基础速度系数
@@ -464,56 +468,77 @@ export class Race {
     else if (steer) wanted = steer * steerSpeed + bias;
     else if (drag !== null) wanted = clamp((drag - duck.l) * 7, -steerSpeed * 1.4, steerSpeed * 1.4) + bias;
     if (wanted !== null && duck.spinT <= 0) duck.vl = damp(duck.vl, wanted, 9, dt);
-    else duck.vl = damp(duck.vl, bias, 3.5, dt);
+    else duck.vl = damp(duck.vl, duck.isPlayer ? bias : bias + Math.sin(time * 0.45 + duck.phase * 3) * 0.9, 3.5, dt); // 人机各自缓慢横向游移，不抱团
   }
 
-  // 按 s 排序后做邻域扫描，圆形碰撞 + 弹性冲量
+  // 空间哈希网格(s,l)：每只鸭只和相邻 3x3 格里的鸭检测，代替全量两两遍历
   #collide() {
-    const list = this.sorted.sort((a, b) => a.s - b.s);
-    const maxReach = RACE.duckRadius * (1 + ITEMS.giant.scale);
+    const list = this.ducks;
+    const cell = RACE.duckRadius * 2 * 2.2 * 1.01; // ≥ 两只最大鸭(缩放上限 2.2)的接触距离
+    const grid = (this.gridHead ??= new Int32Array(1024)); // 哈希桶(桶内混入别格的鸭无妨，后面按真实距离判定)
+    grid.fill(-1);
+    if (!this.gridNext || this.gridNext.length < list.length) this.gridNext = new Int32Array(list.length);
+    const next = this.gridNext;
+    const cx = (this.gridX ??= new Int32Array(list.length));
+    const cy = (this.gridY ??= new Int32Array(list.length));
+    for (let i = 0; i < list.length; i++) {
+      const d = list[i];
+      cx[i] = Math.floor(d.s / cell);
+      cy[i] = Math.floor(d.l / cell);
+      const key = ((cx[i] * 73856093) ^ (cy[i] * 19349663)) & 1023;
+      next[i] = grid[key];
+      grid[key] = i;
+    }
     for (let i = 0; i < list.length; i++) {
       const a = list[i];
-      for (let j = i + 1; j < list.length; j++) {
-        const b = list[j];
-        const ds = b.s - a.s;
-        if (ds >= maxReach) break;
-        const dl = b.l - a.l;
-        if (a.captive || b.captive || a.hop > 0 || b.hop > 0) continue;
-        const reach = RACE.duckRadius * (Math.min(a.size, 2.2) + Math.min(b.size, 2.2));
-        const d2 = ds * ds + dl * dl;
-        if (d2 >= reach * reach || d2 < 1e-6) continue;
-        const d = Math.sqrt(d2);
-        const ns = ds / d;
-        const nl = dl / d;
-        if (!((a.isPlayer && b.isPartner) || (a.isPartner && b.isPlayer))) {
-          this.#boostHit(a);
-          this.#boostHit(b);
-        }
-        const mass = (duck) => (duck.giant > 0 ? 0.05 : duck.nitro > 0 ? 0.05 : duck.turbo > 0 ? 0.35 : duck.isPlayer ? 0.55 : 1); // 质量倒数
-        const ia = mass(a);
-        const ib = mass(b);
-        const push = (reach - d) / (ia + ib);
-        const half = this.track.halfAt((a.s + b.s) / 2) - RACE.duckRadius;
-        a.s -= ns * push * ia;
-        b.s += ns * push * ib;
-        a.l = clamp(a.l - nl * push * ia, -half, half);
-        b.l = clamp(b.l + nl * push * ib, -half, half);
-
-        const closing = (a.vs - b.vs) * ns + (a.vl - b.vl) * nl;
-        const couple = (a.isPlayer && b.isPartner) || (a.isPartner && b.isPlayer);
-        if (!couple && this.#tryCrash(a, b, ns, nl, closing)) continue;
-        if (closing <= 0) continue;
-        const impulse = (closing * (couple ? 1 : 1.5)) / (ia + ib);
-        a.vs -= impulse * ia * ns;
-        a.vl -= impulse * ia * nl;
-        b.vs += impulse * ib * ns;
-        b.vl += impulse * ib * nl;
-        if (closing > 1) {
-          const force = clamp(closing * 0.8, 1, 4);
-          this.wobble(a, force);
-          this.wobble(b, force);
+      for (let gx = cx[i] - 1; gx <= cx[i] + 1; gx++) {
+        for (let gy = cy[i] - 1; gy <= cy[i] + 1; gy++) {
+          for (let j = grid[((gx * 73856093) ^ (gy * 19349663)) & 1023]; j !== -1; j = next[j]) {
+            if (j > i && cx[j] === gx && cy[j] === gy) this.#collidePair(a, list[j]);
+          }
         }
       }
+    }
+  }
+
+  #collidePair(a, b) {
+    const ds = b.s - a.s;
+    const dl = b.l - a.l;
+    if (a.captive || b.captive || a.hop > 0 || b.hop > 0) return;
+    const reach = RACE.duckRadius * (Math.min(a.size, 2.2) + Math.min(b.size, 2.2));
+    const d2 = ds * ds + dl * dl;
+    if (d2 >= reach * reach || d2 < 1e-6) return;
+    const d = Math.sqrt(d2);
+    const ns = ds / d;
+    const nl = dl / d;
+    if (!((a.isPlayer && b.isPartner) || (a.isPartner && b.isPlayer))) {
+      this.#boostHit(a);
+      this.#boostHit(b);
+    }
+    const mass = (duck) => (duck.giant > 0 ? 0.05 : duck.nitro > 0 ? 0.05 : duck.turbo > 0 ? 0.35 : duck.isPlayer ? 0.55 : 1); // 质量倒数
+    const ia = mass(a);
+    const ib = mass(b);
+    // 柔和弹性分离：只修正一部分重叠，且单步位移封顶，不再一帧内硬拽开
+    const push = Math.min((reach - d) * SOFT_PUSH, MAX_PUSH) / (ia + ib);
+    const half = this.track.halfAt((a.s + b.s) / 2) - RACE.duckRadius;
+    a.s -= ns * push * ia;
+    b.s += ns * push * ib;
+    a.l = clamp(a.l - nl * push * ia, -half, half);
+    b.l = clamp(b.l + nl * push * ib, -half, half);
+
+    const closing = (a.vs - b.vs) * ns + (a.vl - b.vl) * nl;
+    const couple = (a.isPlayer && b.isPartner) || (a.isPartner && b.isPlayer);
+    if (!couple && this.#tryCrash(a, b, ns, nl, closing)) return;
+    if (closing <= 0) return;
+    const impulse = (closing * (couple ? 1 : 1.5)) / (ia + ib);
+    a.vs -= impulse * ia * ns;
+    a.vl -= impulse * ia * nl;
+    b.vs += impulse * ib * ns;
+    b.vl += impulse * ib * nl;
+    if (closing > 1) {
+      const force = clamp(closing * 0.8, 1, 4);
+      this.wobble(a, force);
+      this.wobble(b, force);
     }
   }
 
@@ -980,8 +1005,24 @@ export class Race {
     const side = 0.45;
     for (const duck of this.ducks) {
       if (focusS !== null && Math.abs(duck.s - focusS) > range) continue;
-      const p = this.track.toWorld(duck.s, duck.l, duck.position);
-      const heading = this.track.headingAt(duck.s);
+      // 人机的视觉坐标独立于物理坐标：指数平滑跟随，碰撞分离/帧时间抖动不会直接显示成抽搐
+      let vs = duck.s;
+      let vl = duck.l;
+      if (!duck.isPlayer) {
+        if (duck.visS === undefined || !dt || Math.abs(duck.visS - duck.s) > 4 || Math.abs(duck.visL - duck.l) > 4) {
+          duck.visS = duck.s;
+          duck.visL = duck.l;
+        } else {
+          const ks = 1 - Math.exp(-22 * dt);
+          const kl = 1 - Math.exp(-14 * dt);
+          duck.visS += (duck.s - duck.visS) * ks;
+          duck.visL += (duck.l - duck.visL) * kl;
+        }
+        vs = duck.visS;
+        vl = duck.visL;
+      }
+      const p = this.track.toWorld(vs, vl, duck.position);
+      const heading = this.track.headingAt(vs);
       const sin = Math.sin(heading);
       const cos = Math.cos(heading);
       const h = (dx, dz) => getWaveHeight(p.x + dx, p.z + dz, time);

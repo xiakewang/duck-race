@@ -13,11 +13,12 @@ import { WakeField } from './River.js';
 const UNIT = [1, 1, 1];
 const HERO_SLOTS = 5; // 玩家 + 4(有 CP 时它占其中一个)
 const BUBBLE_TIME = 1.5;
-const BUBBLE_MAX = 3; // 同屏气泡上限
+const BUBBLE_MAX = 2; // 同屏气泡上限
+const BUBBLE_MAX_PX = 170; // 气泡屏幕宽度上限(像素)，近景不会巨大化
 const LABEL_LIMIT = gfx.mobile ? 5 : 8;
 const LABEL_RANGE = 24;
 const CULL_RANGE = gfx.cull;
-const WAKE_RANGE = 55; // 尾流只给镜头近处的鸭画
+const WAKE_RANGE = gfx.mobile ? 22 : 55; // 尾流只给镜头近处的鸭画(手机 22 米外不画)
 
 const FONT = '600 34px system-ui, "PingFang SC", "Microsoft YaHei", sans-serif';
 
@@ -227,7 +228,11 @@ export class DuckRenderer {
       const shrink = THREE.MathUtils.clamp(camera.position.distanceTo(duck.position) / 13, 0.65, 1.1);
       const k = shrink * (0.6 + 0.4 * pop);
       sprite.position.set(duck.position.x, duck.position.y + 2.55 * duck.size * V + 0.1, duck.position.z);
-      sprite.scale.set(sprite.userData.size.x * k, sprite.userData.size.y * k, 1);
+      // 锁定最大屏幕像素尺寸：按距离折算世界尺寸，近处不放大
+      const dist = Math.max(camera.position.distanceTo(sprite.position), 0.1);
+      const pxPerUnit = (this.viewHeight / (2 * Math.tan((camera.fov * Math.PI) / 360) * dist)) || 1;
+      const cap = Math.min(1, BUBBLE_MAX_PX / (sprite.userData.size.x * k * pxPerUnit));
+      sprite.scale.set(sprite.userData.size.x * k * cap, sprite.userData.size.y * k * cap, 1);
     }
   }
 
@@ -241,7 +246,8 @@ export class DuckRenderer {
   }
 
   // menuFocus 不为空时(选装界面)隐藏玩家周围的鸭，避免挡镜头
-  sync(ducks, camera, menuFocus, time, dt) {
+  sync(ducks, camera, menuFocus, time, dt, viewHeight = 800) {
+    this.viewHeight = viewHeight;
     camera.updateMatrixWorld();
     this.projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     this.frustum.setFromProjectionMatrix(this.projection);
