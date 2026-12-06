@@ -3,7 +3,7 @@ const mobile = matchMedia('(pointer: coarse)').matches;
 export const gfx = {
   aniso: 4,
   mobile,
-  maxDpr: mobile ? 1.65 : 2, // 手机固定 1.65(不再动态降分辨率)，桌面上限 2
+  maxDpr: mobile ? 1.75 : 2, // 手机固定 1.75(不再动态降分辨率)，桌面上限 2
   far: mobile ? 150 : 220, // 相机远裁剪面
   fog: mobile ? [34, 96] : [42, 118], // 雾起止距离：手机收紧，远处河道/河怪淡出
   cull: mobile ? 100 : 125, // 鸭子渲染距离

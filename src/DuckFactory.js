@@ -32,7 +32,7 @@ function patchBody(material, { glow = 0, rim, inner, rainbow = 0, stripes }) {
   if (!glow && !rim && !inner && !rainbow && !stripes) return material;
   const uniforms = {
     uGlow: { value: glow },
-    uRim: { value: new THREE.Color(rim ?? '#000000') },
+    uRim: { value: new THREE.Color(rim ?? '#8a7a3c') }, // 默认暖色轮廓边缘光
     uRainbow: { value: rainbow },
     uInner: { value: new THREE.Color(inner ?? '#000000') },
     uStripe: { value: new THREE.Color(stripes ?? '#000000') }
@@ -59,7 +59,10 @@ function patchBody(material, { glow = 0, rim, inner, rainbow = 0, stripes }) {
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
          float facing = 1.0 - saturate(dot(normal, normalize(vViewPosition)));
-         totalEmissiveRadiance += diffuseColor.rgb * uGlow + uRim * pow(facing, 2.5);
+         // 潮玩手办质感：腹底/背光面压暗(伪环境光遮蔽)，轮廓处一圈柔和边缘光
+         float ao = mix(0.74, 1.0, smoothstep(-0.7, 0.45, normal.y));
+         diffuseColor.rgb *= ao;
+         totalEmissiveRadiance += diffuseColor.rgb * uGlow + uRim * (pow(facing, 2.5) * 0.85 + pow(facing, 5.0) * 0.5);
          // 伪透光：边缘一圈透亮的浅色 + 下腹部像光穿过后聚起的亮斑
          float caustic = pow(max(0.0, dot(normal, normalize(vec3(-0.45, -0.6, 0.62)))), 3.0);
          totalEmissiveRadiance += uInner * (pow(facing, 1.8) * 0.75 + caustic * 0.35);

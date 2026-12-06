@@ -53,12 +53,16 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color('#a9e1ff');
 scene.fog = new THREE.Fog('#a9e1ff', gfx.fog[0], gfx.fog[1]);
 scene.environment = createStudioEnvironment(renderer);
-scene.environmentIntensity = 1.0;
-// 天光 + 水面反上来的青光，让果冻鸭的暗部也透亮
-scene.add(new THREE.HemisphereLight(0xe8f7ff, 0x5fd6e0, 0.55));
-const sun = new THREE.DirectionalLight(0xfff4dd, 1.6);
+scene.environmentIntensity = 0.85;
+// 冷色半球光(天空蓝 / 水面青)托暗部 + 暖色主平行光塑形，拉开明暗层次
+scene.add(new THREE.HemisphereLight(0xc4ddff, 0x3f9fb0, 0.5));
+const sun = new THREE.DirectionalLight(0xffe0b0, 2.0);
 sun.position.set(4, 8, 5);
 scene.add(sun);
+// 背后一盏冷色轮廓光，勾出鸭身边缘
+const back = new THREE.DirectionalLight(0xa8d4ff, 0.7);
+back.position.set(-4, 5, -7);
+scene.add(back);
 
 const track = new Track();
 const river = new River(scene, track);
@@ -443,7 +447,7 @@ resize();
 let frames = 0;
 let sampleStart = performance.now();
 function adaptResolution(now) {
-  if (gfx.mobile) return; // 手机固定 1.65x，不再动态降分辨率(降了会发糊)
+  if (gfx.mobile) return; // 手机固定 1.75x，不再动态降分辨率(降了会发糊)
   frames++;
   if (now - sampleStart < 2000) return;
   const fps = (frames * 1000) / (now - sampleStart);

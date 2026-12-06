@@ -13,6 +13,7 @@ import { WakeField } from './River.js';
 const UNIT = [1, 1, 1];
 const HERO_SLOTS = 5; // 玩家 + 4(有 CP 时它占其中一个)
 const BUBBLE_TIME = 1.5;
+const BUBBLE_MAX = 3; // 同屏气泡上限
 const LABEL_LIMIT = gfx.mobile ? 5 : 8;
 const LABEL_RANGE = 24;
 const CULL_RANGE = gfx.cull;
@@ -202,15 +203,26 @@ export class DuckRenderer {
   }
 
   #updateBubbles(dt, camera, player) {
+    const live = [];
     for (const [duck, bubble] of this.bubbles) {
       bubble.age += dt;
       if (bubble.age > BUBBLE_TIME) {
         this.#hush(duck);
         continue;
       }
+      bubble.sprite.visible = false;
+      const ref = player?.position ?? camera.position;
+      const near = ref.distanceToSquared(duck.position);
+      if (duck === player || (near < 28 * 28 && camera.position.distanceToSquared(duck.position) < 28 * 28)) {
+        live.push({ duck, bubble, score: duck === player ? -1 : near });
+      }
+    }
+    // 同屏最多 3 个气泡：玩家自己 + 离玩家最近的
+    live.sort((a, b) => a.score - b.score);
+    live.length = Math.min(live.length, BUBBLE_MAX);
+    for (const { duck, bubble } of live) {
       const { sprite } = bubble;
-      // 只显示玩家附近的气泡
-      sprite.visible = duck === player || camera.position.distanceToSquared(duck.position) < 28 * 28;
+      sprite.visible = true;
       const pop = Math.min(1, bubble.age * 9);
       const shrink = THREE.MathUtils.clamp(camera.position.distanceTo(duck.position) / 13, 0.65, 1.1);
       const k = shrink * (0.6 + 0.4 * pop);

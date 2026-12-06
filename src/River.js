@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RACE, SIGN } from './config.js';
 import { WAVE_GLSL, getWaveHeight } from './Track.js';
+import { grassTexture } from './Textures.js';
 
 const CHUNK = 60; // 沿河分块长度：只常驻镜头前后窗口内的分段
 const BEHIND = 130; // 镜头身后保留的距离
@@ -333,11 +334,34 @@ export class River {
     `);
     // 水面保持不透明，果冻鸭的折射缓冲里才能采到它
     this.waterMat = material;
+    this.foamMat = this.#waterShader(/* glsl */ `
+      void main() {
+        float s = vRiver.x, l = vRiver.y, t = uTime;
+        float d = abs(l) - ${RACE.halfWidth.toFixed(2)} * ${this.#widthGLSL()}; // 离水线的米数(>0 在岸侧)
+        float lap = 0.28 * sin(t * 1.7 + s * 0.55) + (noise(vec2(s * 0.8 - t * 0.9, 3.0)) - 0.5) * 0.4;
+        float front = 1.0 - smoothstep(0.0, 0.16, abs(d - 0.05 - lap * 0.5)); // 一道来回拍岸的浪线
+        float body = smoothstep(-0.7, 0.15, d) * (1.0 - smoothstep(0.3, 0.46, d));
+        float bubbles = smoothstep(0.38, 0.72, noise(vec2(s * 3.2 - t * 1.6, l * 7.0)));
+        float a = clamp(body * (0.35 + 0.55 * bubbles) + front * 0.55, 0.0, 1.0) * 0.9;
+        gl_FragColor = vec4(vec3(0.96, 1.0, 1.0), a);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+        #include <fog_fragment>
+      }
+    `, { lift: 0.05, transparent: true, depthWrite: false });
   }
 
   #chunkWater(s0, s1, group) {
     const half = (s) => this.track.halfAt(s) + 0.45;
     group.add(new THREE.Mesh(this.#ribbon(s0, s1, (s) => -half(s), half, gfx.mobile ? 14 : 20, 0), this.waterMat));
+    // 栅栏下方的岸边白沫：贴水面的半透明条带，随时间涌动
+    for (const side of [-1, 1]) {
+      const a = (s) => side * (this.track.halfAt(s) - 0.7);
+      const b = (s) => side * (this.track.halfAt(s) + 0.45);
+      const strip = new THREE.Mesh(this.#ribbon(s0, s1, side < 0 ? b : a, side < 0 ? a : b, 4, 0), this.foamMat);
+      strip.renderOrder = 2;
+      group.add(strip);
+    }
   }
 
   // 到中心线的最近距离：只扫描 s 附近 ±240 米的采样点(河道不会和自己的远处相邻——超长赛程的相邻直道相隔 400 m 以上)
@@ -365,8 +389,12 @@ export class River {
   }
 
   #prepareBanks() {
-    this.bankMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, side: THREE.DoubleSide });
-    this.groundMat = new THREE.MeshStandardMaterial({ color: '#58ad45', roughness: 1 });
+    this.grassMap = grassTexture();
+    this.bankMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: this.grassMap, roughness: 0.95, side: THREE.DoubleSide });
+    const groundMap = this.grassMap.clone();
+    groundMap.repeat.set(150, 150);
+    groundMap.needsUpdate = true;
+    this.groundMat = new THREE.MeshStandardMaterial({ color: '#6cbf4b', map: groundMap, roughness: 1 });
     // 跟随镜头的大地面：不再按整条河的包围盒铺一整张
     this.ground = new THREE.Mesh(new THREE.PlaneGeometry(900, 900), this.groundMat);
     this.ground.rotation.x = -Math.PI / 2;
@@ -401,6 +429,13 @@ export class River {
         const wet = !lip && d < this.track.halfAt(river.getX(i)) + 0.2;
         position.setY(i, lip ? -0.5 : wet ? -0.9 : this.#landHeight(Math.min(d, offset + (w - this.track.halfAt(river.getX(i))))));
       }
+      // 草纹贴图按世界坐标平铺(1 张 = 约 6 米)，接缝处连续
+      const uv = new Float32Array(position.count * 2);
+      for (let i = 0; i < position.count; i++) {
+        uv[i * 2] = position.getX(i) / 6;
+        uv[i * 2 + 1] = position.getZ(i) / 6;
+      }
+      geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
       geo.deleteAttribute('aRiver');
       geo.deleteAttribute('aCurve');
       geo.computeVertexNormals();

@@ -145,3 +145,46 @@ export function createSkyEnvironment(renderer) {
   sky.material.dispose();
   return texture;
 }
+
+// 草地：灰度明暗 + 草丛笔触，和顶点色相乘；可平铺且带 mipmap，远处不闪
+export const grassTexture = () => {
+  const c = document.createElement('canvas');
+  c.width = c.height = 256;
+  const g = c.getContext('2d');
+  g.fillStyle = '#d8d8d8';
+  g.fillRect(0, 0, 256, 256);
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const wrap = (fn) => {
+    for (const dx of [-256, 0, 256]) for (const dy of [-256, 0, 256]) fn(dx, dy);
+  };
+  for (let i = 0; i < 90; i++) {
+    const x = rnd() * 256, y = rnd() * 256, r = 18 + rnd() * 40;
+    const v = 185 + Math.floor(rnd() * 60);
+    wrap((dx, dy) => {
+      const grad = g.createRadialGradient(x + dx, y + dy, 0, x + dx, y + dy, r);
+      grad.addColorStop(0, `rgba(${v},${v},${v},0.5)`);
+      grad.addColorStop(1, `rgba(${v},${v},${v},0)`);
+      g.fillStyle = grad;
+      g.fillRect(x + dx - r, y + dy - r, r * 2, r * 2);
+    });
+  }
+  g.lineCap = 'round';
+  for (let i = 0; i < 1600; i++) {
+    const x = rnd() * 256, y = rnd() * 256, len = 4 + rnd() * 9, lean = (rnd() - 0.5) * 5;
+    const v = rnd() < 0.5 ? 150 + Math.floor(rnd() * 40) : 235 + Math.floor(rnd() * 20);
+    g.strokeStyle = `rgba(${v},${v},${v},0.55)`;
+    g.lineWidth = 1 + rnd() * 1.2;
+    wrap((dx, dy) => {
+      g.beginPath();
+      g.moveTo(x + dx, y + dy);
+      g.lineTo(x + dx + lean, y + dy - len);
+      g.stroke();
+    });
+  }
+  const texture = new THREE.CanvasTexture(c);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.anisotropy = 4;
+  return texture;
+};

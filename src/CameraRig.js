@@ -23,6 +23,7 @@ export class CameraRig {
     this.pull = 0; // 冲刺/巨大化时的后拉量
     this.size = { width: 1, height: 1 };
     this.shift = 0;
+    this.safe = new THREE.Vector3();
     this.orbitYaw = 0.38;
     this.orbitPitch = 0.2;
     this.orbitVelYaw = 0;
@@ -111,7 +112,9 @@ export class CameraRig {
       this.aerial = snap ? this.aerialGoal : damp(this.aerial, this.aerialGoal, 3, dt);
       const back = ((this.portrait ? 6.4 : 5.9) + this.pull) * lerp(1, 0.55, this.closeup) + this.aerial * 4;
       this.followS = snap ? player.s : damp(this.followS, player.s, 12, dt);
-      const lateral = player.l * 0.72;
+      // 横向单独做柔和阻尼：鸭群里被轻微挤一下，镜头不会跟着抖
+      this.lat = snap || this.lat === undefined ? player.l : damp(this.lat, player.l, 4.5, dt);
+      const lateral = this.lat * 0.72;
       let height = ((this.portrait ? 6.6 : 4.5) + (player.size - 1) * 1.4) * lerp(1, 0.62, this.closeup) + this.aerial * 9;
       // 靠近龙门架时压低机位，从招牌下方穿过
       const cameraS = this.followS - back;
@@ -140,6 +143,16 @@ export class CameraRig {
     this.position.lerp(this.goalPosition, k);
     this.target.lerp(this.goalTarget, k);
     this.camera.position.copy(this.position);
+    // 被甩飞时鸭子与镜头保持最小安全距离，避免模型穿进镜头糊屏
+    if (mode !== 'menu' && player.position) {
+      const min = 3.4;
+      this.safe.subVectors(this.camera.position, player.position);
+      const d = this.safe.length();
+      if (d < min) {
+        if (d < 1e-4) this.safe.set(0, 0.5, 1);
+        this.camera.position.copy(player.position).addScaledVector(this.safe.normalize(), min);
+      }
+    }
     this.camera.lookAt(this.target);
 
     if (this.trauma > 0) {

@@ -1,0 +1,111 @@
+- generic [active] [ref=e1]:
+  - status
+  - generic:
+    - status
+    - text: 📱
+    - banner:
+      - generic:
+        - generic:
+          - heading "小黄鸭漂流赛" [level=1]
+          - generic: LIVE 3D RIVER
+      - generic:
+        - button "全局音效开关" [ref=e4] [cursor=pointer]
+        - button "切换体感或触屏操控" [ref=e9] [cursor=pointer]:
+          - generic [ref=e13]: 体感
+    - button "每日全球大漂流 00:04:38" [ref=e147] [cursor=pointer]:
+      - generic [ref=e19]:
+        - generic [ref=e20]: 每日全球大漂流
+        - generic [ref=e21]: 00:04:38
+    - generic "玩家昵称":
+      - generic [aria-hidden]: 👆 拖拽 360° 赏鸭
+      - generic [ref=e22]:
+        - textbox "玩家昵称" [ref=e25]:
+          - /placeholder: 点击起名
+        - button "随机生成昵称" [ref=e26] [cursor=pointer]
+    - generic:
+      - generic [ref=e34]:
+        - button "换装 / DIY工坊" [ref=e35] [cursor=pointer]
+        - button "纯自然观赛" [ref=e43] [cursor=pointer]
+      - button "开始漂流" [ref=e48] [cursor=pointer]
+    - complementary [aria-hidden]:
+      - generic:
+        - strong: 🎨 换装 / DIY 工坊
+        - button [ref=e52] [cursor=pointer]
+      - generic [ref=e56]:
+        - generic [ref=e57]:
+          - generic [ref=e58]: 造型
+          - generic [ref=e59]:
+            - button [disabled] [ref=e60]: <
+            - generic [ref=e61]:
+              - button [pressed] [ref=e62] [cursor=pointer]: 标准鸭
+              - button [ref=e63] [cursor=pointer]: 哭哭鸭
+              - button [ref=e64] [cursor=pointer]: 斗鸡眼
+              - button [ref=e65] [cursor=pointer]: 歪嘴鸭
+            - button [disabled] [ref=e66]: ">"
+        - generic [ref=e67]:
+          - generic [ref=e68]: 赛程
+          - generic [ref=e69]:
+            - button [ref=e70] [cursor=pointer]: <
+            - generic [ref=e71]:
+              - button [ref=e72] [cursor=pointer]: 短途 1200 m
+              - button [pressed] [ref=e73] [cursor=pointer]: 标准 3000 m
+              - button [ref=e74] [cursor=pointer]: 马拉松 6000 m
+              - button [ref=e75] [cursor=pointer]: 50 km 超长
+              - button [ref=e76] [cursor=pointer]: 100 km 超长
+            - button [ref=e77] [cursor=pointer]: ">"
+            - generic [ref=e78] [cursor=pointer]
+        - generic [ref=e80]:
+          - generic [ref=e81]: 数量
+          - generic [ref=e82]:
+            - button [disabled] [ref=e83]: <
+            - generic [ref=e84]:
+              - button [pressed] [ref=e85] [cursor=pointer]: 80 只
+              - button [ref=e86] [cursor=pointer]: 150 只
+              - button [ref=e87] [cursor=pointer]: 300 只
+              - button [ref=e88] [cursor=pointer]: 500 只
+            - button [disabled] [ref=e89]: ">"
+        - tablist [ref=e90]:
+          - tab [ref=e91] [cursor=pointer]: ✨ 特别限定
+          - tab [ref=e92] [cursor=pointer]: 💕 情侣CP
+          - tab [selected] [ref=e93] [cursor=pointer]: 配色质感
+          - tab [ref=e94] [cursor=pointer]: 头饰配饰
+          - tab [ref=e95] [cursor=pointer]: 🎨 DIY工坊
+        - generic [ref=e97]:
+          - generic [ref=e98]:
+            - generic [ref=e99]: 质感
+            - generic [ref=e100]:
+              - button [disabled] [ref=e101]: <
+              - generic [ref=e102]:
+                - button [pressed] [ref=e103] [cursor=pointer]: 磨砂果冻
+                - button [ref=e104] [cursor=pointer]: 搪胶电镀
+                - button [ref=e105] [cursor=pointer]: 镭射极光
+                - button [ref=e106] [cursor=pointer]: 奶油哑光
+                - button [ref=e107] [cursor=pointer]: 二次元漫画
+                - button [ref=e108] [cursor=pointer]: 青花瓷釉
+                - button [ref=e109] [cursor=pointer]: 毛绒公仔
+                - button [ref=e110] [cursor=pointer]: 液态水银
+              - button [ref=e111] [cursor=pointer]: ">"
+              - generic [ref=e112] [cursor=pointer]
+          - generic [ref=e114]:
+            - generic [ref=e115]: 配色
+            - generic [ref=e116]:
+              - button [disabled] [ref=e117]: <
+              - generic [ref=e118]:
+                - button [pressed] [ref=e119] [cursor=pointer]: 经典黄
+                - button [ref=e121] [cursor=pointer]: 草莓粉
+                - button [ref=e123] [cursor=pointer]: 海盐蓝
+                - button [ref=e125] [cursor=pointer]: 电镀金
+                - button [ref=e127] [cursor=pointer]: 哑光黑纹
+                - button [ref=e129] [cursor=pointer]: 薄荷苏打
+                - button [ref=e131] [cursor=pointer]: 香芋奶紫
+                - button [ref=e133] [cursor=pointer]: 蜜桃橘
+                - button [ref=e135] [cursor=pointer]: 熔岩红
+                - button [ref=e137] [cursor=pointer]: 冰川白
+                - button [ref=e139] [cursor=pointer]: 赛博霓虹粉
+              - button [ref=e141] [cursor=pointer]: ">"
+              - generic [ref=e142] [cursor=pointer]
+        - group [ref=e144]:
+          - generic [ref=e145] [cursor=pointer]: 批量起名(5~80 个，换行或逗号分隔)
+      - generic:
+        - paragraph: A/D 变道 · Shift+A/D 漂移 · 空格冲刺 · Q 震波 · E 道具
+        - button [ref=e146] [cursor=pointer]: 完成换装
