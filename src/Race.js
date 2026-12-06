@@ -275,10 +275,8 @@ export class Race {
     } else if (out) {
       // 歪斜冲出边缘：直接落水，失去加速
       duck.vl = 0;
-      duck.vs *= 0.6;
-      duck.slow = 0.8;
+      duck.slow = 0.8; // 经由目标速度平滑回落，不硬切
       duck.boost = 0;
-      duck.boostMul = 1;
       this.events.push({ type: 'stuntFail', duck });
     } else {
       // 完美落地：1 秒短促加速喷射
@@ -599,7 +597,7 @@ export class Race {
 
     // 紫色残留区黏液减速：巨无霸/腾空免疫；进入迅速陷入，驶出后约 0.35 s 平滑恢复
     const mired = duck.giant <= 0 && duck.lift <= 0.05 && duck.hop <= 0 && !duck.finishRank && this.hazards.inSlime(duck);
-    duck.slimeK = mired ? damp(duck.slimeK, 1, 14, dt) : damp(duck.slimeK, 0, 9, dt);
+    duck.slimeK = mired ? damp(duck.slimeK, 1, 12, dt) : damp(duck.slimeK, 0, 12, dt); // 约 0.25 s 过渡
     if (duck.slimeK < 0.01) duck.slimeK = 0;
     target *= 1 - MONSTER.slimeSlow * duck.slimeK;
     duck.vs = damp(duck.vs, target, 4, dt);
@@ -1375,15 +1373,18 @@ export class Race {
       // 人机的视觉坐标独立于物理坐标：指数平滑跟随，碰撞分离/帧时间抖动不会直接显示成抽搐
       let vs = duck.s;
       let vl = duck.l;
-      if (!duck.isPlayer) {
+      {
         if (duck.visS === undefined || !dt || Math.abs(duck.visS - duck.s) > 4 || Math.abs(duck.visL - duck.l) > 4) {
           duck.visS = duck.s;
           duck.visL = duck.l;
         } else {
-          const ks = 1 - Math.exp(-22 * dt);
-          const kl = 1 - Math.exp(-14 * dt);
+          // 主角：s 几乎不加延迟；横向带死区，贴身推挤的高频微颤被滤掉
+          const me = duck.isPlayer;
+          const ks = 1 - Math.exp(-(me ? 45 : 22) * dt);
+          const errL = duck.l - duck.visL;
+          const kl = 1 - Math.exp(-(me ? (Math.abs(errL) < 0.07 ? 6 : 20) : 14) * dt);
           duck.visS += (duck.s - duck.visS) * ks;
-          duck.visL += (duck.l - duck.visL) * kl;
+          duck.visL += errL * kl;
         }
         vs = duck.visS;
         vl = duck.visL;
@@ -1401,7 +1402,8 @@ export class Race {
       duck.slopeS += (slopeS - duck.slopeS) * k;
 
       duck.waterY = h(0, 0);
-      p.y = duck.waterY - RACE.draft * duck.size * RACE.visualScale + duck.lift;
+      // 水面随波浮动：波高之外再叠一层细腻的上下起伏
+      p.y = duck.waterY - RACE.draft * duck.size * RACE.visualScale + duck.lift + Math.sin(time * 2.7 + duck.phase) * 0.035 * duck.size;
 
       // 漂移时车头明显甩向弯心
       const turn = duck.drift ? duck.drift * 0.5 : clamp(duck.vl * 0.06, -0.45, 0.45);
@@ -1418,9 +1420,9 @@ export class Race {
       const lean = duck.drift ? duck.drift * DRIFT.lean : clamp(duck.vl * 0.045, -0.35, 0.35);
       duck.lean = damp(duck.lean ?? 0, lean, 10, dt || 1);
       const whirl = duck.zone?.type === 'whirlpool' ? Math.sin(time * 9 + duck.phase) * 0.18 : 0;
-      duck.roll = Math.atan(duck.slopeS) * 0.85 + duck.lean + Math.sin(time * 2.1 + duck.phase) * 0.04 + whirl;
+      duck.roll = Math.atan(duck.slopeS) * 1.0 + duck.lean + Math.sin(time * 2.1 + duck.phase) * 0.065 + whirl;
       const pushing = clamp((duck.boostMul - 1) / 0.7, 0, 1);
-      duck.pitch = -Math.atan(duck.slopeF) * 0.9 + Math.cos(time * 1.8 + duck.phase) * 0.03 - pushing * 0.14 + duck.flip;
+      duck.pitch = -Math.atan(duck.slopeF) * 0.9 + Math.cos(time * 1.8 + duck.phase) * 0.045 - pushing * 0.14 + duck.flip;
       // 被水怪举起时扭头朝向后方镜头，哭脸看得见
       if (duck.captive && duck.flip < 0.5 && duck.flip > -0.5) duck.yaw += Math.PI + Math.sin(time * 19) * 0.45;
     }

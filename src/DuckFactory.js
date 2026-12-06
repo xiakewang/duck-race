@@ -29,7 +29,6 @@ const mixColor = (a, b, k) => new THREE.Color(a).lerp(new THREE.Color(b), k);
 
 // 在标准/物理材质上补效果：同色自发光、菲涅尔光晕、伪透光、彩虹珠光、斜纹
 function patchBody(material, { glow = 0, rim, inner, rainbow = 0, stripes }) {
-  if (!glow && !rim && !inner && !rainbow && !stripes) return material;
   const uniforms = {
     uGlow: { value: glow },
     uRim: { value: new THREE.Color(rim ?? '#8a7a3c') }, // 默认暖色轮廓边缘光
@@ -62,7 +61,7 @@ function patchBody(material, { glow = 0, rim, inner, rainbow = 0, stripes }) {
          // 潮玩手办质感：腹底/背光面压暗(伪环境光遮蔽)，轮廓处一圈柔和边缘光
          float ao = mix(0.74, 1.0, smoothstep(-0.7, 0.45, normal.y));
          diffuseColor.rgb *= ao;
-         totalEmissiveRadiance += diffuseColor.rgb * uGlow + uRim * (pow(facing, 2.5) * 0.85 + pow(facing, 5.0) * 0.5);
+         totalEmissiveRadiance += diffuseColor.rgb * uGlow + (uRim + vec3(0.12, 0.16, 0.22)) * (pow(facing, 2.5) * 1.05 + pow(facing, 5.0) * 0.7);
          // 伪透光：边缘一圈透亮的浅色 + 下腹部像光穿过后聚起的亮斑
          float caustic = pow(max(0.0, dot(normal, normalize(vec3(-0.45, -0.6, 0.62)))), 3.0);
          totalEmissiveRadiance += uInner * (pow(facing, 1.8) * 0.75 + caustic * 0.35);
