@@ -35,6 +35,7 @@ export class CameraRig {
     this.closeupGoal = 0;
     this.aerial = 0; // 竖屏录制安全框：拉高俯视(0~1)
     this.aerialGoal = 0;
+    this.giantZoom = 0; // 主角巨无霸时的拉远程度(0~1，平滑)
   }
 
   setCloseup(on) {
@@ -107,15 +108,17 @@ export class CameraRig {
     } else {
       const countdown = mode === 'countdown';
       const surgeBack = Math.min(1, Math.max(0, (player.boostMul - 1) / 0.7));
-      this.pull = damp(this.pull, surgeBack * 1.5 + (player.size - 1) * 3, 4, dt);
+      this.pull = damp(this.pull, surgeBack * 1.5 + (player.size - 1) * 1.5, 4, dt);
       this.closeup = snap ? this.closeupGoal : damp(this.closeup, this.closeupGoal, 5, dt);
       this.aerial = snap ? this.aerialGoal : damp(this.aerial, this.aerialGoal, 3, dt);
-      const back = ((this.portrait ? 6.4 : 5.9) + this.pull) * lerp(1, 0.55, this.closeup) + this.aerial * 4;
+      // 巨无霸：整体拉远约 30%、略抬高，2.8 倍的鸭不会遮住半屏
+      this.giantZoom = snap ? (player.giant > 0 ? 1 : 0) : damp(this.giantZoom, player.giant > 0 ? 1 : 0, 3.5, dt);
+      const back = ((this.portrait ? 7.5 : 6.9) + this.pull) * (1 + 0.3 * this.giantZoom) * lerp(1, 0.55, this.closeup) + this.aerial * 4;
       this.followS = snap ? player.s : damp(this.followS, player.s, 12, dt);
       // 横向单独做柔和阻尼：鸭群里被轻微挤一下，镜头不会跟着抖
       this.lat = snap || this.lat === undefined ? player.l : damp(this.lat, player.l, 4.5, dt);
       const lateral = this.lat * 0.72;
-      let height = ((this.portrait ? 6.6 : 4.5) + (player.size - 1) * 1.4) * lerp(1, 0.62, this.closeup) + this.aerial * 9;
+      let height = ((this.portrait ? 9.2 : 6.3) + (player.size - 1) * 1.4) * (1 + 0.15 * this.giantZoom) * lerp(1, 0.62, this.closeup) + this.aerial * 9;
       // 靠近龙门架时压低机位，从招牌下方穿过
       const cameraS = this.followS - back;
       const gap = Math.min(...this.arches.map((s) => Math.abs(cameraS - s)));
@@ -125,7 +128,7 @@ export class CameraRig {
       this.lift = damp(this.lift, player.waterY * 0.3, 3, dt);
       this.air = snap ? 0 : damp(this.air ?? 0, player.lift, 8, dt); // 被抓/顶飞时镜头跟着抬起
       this.track.toWorld(cameraS, lateral * 0.85, this.goalPosition, height + this.lift + this.air * 0.45);
-      this.track.toWorld(this.followS + (this.portrait ? 4.5 : 5.5), lateral * 0.7, this.goalTarget, countdown ? 2.6 : 0.4 + this.air * 0.65);
+      this.track.toWorld(this.followS + (this.portrait ? 9.5 : 6) + this.giantZoom * 3, lateral * 0.7, this.goalTarget, countdown ? 2.6 : 0.4 + this.air * 0.65);
     }
     // 右侧工坊抽屉展开时，画面中心平滑左移让鸭子不被遮挡；关闭时居中展示
     const wantedShift = mode === 'menu' && !this.portrait ? this.drawerShiftTarget : 0;

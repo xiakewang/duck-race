@@ -308,9 +308,9 @@ body.drawer-open #lobby-br { opacity: 0; pointer-events: none; transform: transl
 #daily-note { font-size: 11px; opacity: 0.78; margin-top: 5px; }
 
 /* ---------------- 比赛 HUD ---------------- */
-#status { position: absolute; top: var(--top); left: var(--left); right: var(--right); max-width: 520px; margin: 0 auto; display: flex; align-items: center; gap: 14px; padding: 6px 14px; }
+#status { position: absolute; top: var(--top); left: var(--left); right: var(--right); max-width: 520px; margin: 0 auto; display: flex; align-items: center; gap: 10px; padding: 3px 12px; border-radius: 13px; }
 .my-rank { font-size: 13px; font-weight: 700; white-space: nowrap; }
-.my-rank strong { font-size: 22px; margin: 0 2px; font-variant-numeric: tabular-nums; }
+.my-rank strong { font-size: 19px; margin: 0 2px; font-variant-numeric: tabular-nums; }
 .progress { position: relative; flex: 1; margin: 0 4px; height: 8px; border-radius: 4px; background: rgba(23, 50, 77, 0.14); }
 .progress::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent 24.6%, #fff 24.6% 25.4%, transparent 25.4% 49.6%, #fff 49.6% 50.4%, transparent 50.4% 74.6%, #fff 74.6% 75.4%, transparent 75.4%); }
 #progress-fill { height: 100%; width: 0; border-radius: 4px; background: linear-gradient(90deg, #35c6f4, var(--yellow)); }
@@ -414,7 +414,7 @@ body.touch #dock, body.touch #stamps, body.touch #drift-arc-hint { display: none
 body[data-nature="1"] .touch-only { display: none !important; }
 
 /* 冲刺横幅 */
-#banner { position: absolute; left: 0; right: 0; top: 30%; text-align: center; font-size: 40px; font-weight: 900; color: #fff; letter-spacing: 2px; text-shadow: 0 4px 0 #e8590c, 0 8px 22px rgba(0, 0, 0, 0.35); opacity: 0; pointer-events: none; }
+#banner { position: absolute; left: 0; right: 0; top: 17%; text-align: center; font-size: clamp(22px, 5vw, 32px); font-weight: 900; color: #fff; letter-spacing: 2px; text-shadow: 0 4px 0 #e8590c, 0 8px 22px rgba(0, 0, 0, 0.35); opacity: 0; pointer-events: none; }
 #banner.show { animation: banner 2.4s ease forwards; }
 @keyframes banner { 0% { opacity: 0; transform: scale(0.5); } 12% { opacity: 1; transform: scale(1.15); } 22% { transform: scale(1); } 80% { opacity: 1; } 100% { opacity: 0; transform: translateY(-14px); } }
 
@@ -453,7 +453,7 @@ body:not([data-nature="1"]) .nature-only { display: none !important; }
 #spectate button { padding: 6px 10px; border-radius: 10px; font-size: 12px; font-weight: 800; background: #e3eef7; }
 #spectate button[aria-pressed="true"] { background: var(--ink); color: #fff; }
 #spectate .sep { width: 1px; height: 18px; background: rgba(23, 50, 77, 0.25); }
-#victim { position: fixed; left: 50%; top: calc(var(--top) + 54px); transform: translate(-50%, -30px); width: max-content; max-width: calc(100% - 20px); padding: 10px 18px; border-radius: 14px; text-align: center; font-size: 15px; font-weight: 900; color: #fff; background: linear-gradient(90deg, #e8590c, #c2255c); border: 3px solid #fff; box-shadow: 0 8px 22px rgba(0, 0, 0, 0.3); opacity: 0; pointer-events: none; z-index: 6; }
+#victim { position: fixed; left: 50%; top: calc(var(--top) + 38px); transform: translate(-50%, -30px); width: max-content; max-width: min(560px, calc(100% - 20px)); padding: 6px 14px; border-radius: 12px; text-align: center; font-size: 13px; font-weight: 900; color: #fff; background: linear-gradient(90deg, rgba(232, 89, 12, 0.82), rgba(194, 37, 92, 0.82)); border: 2px solid rgba(255, 255, 255, 0.85); box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22); opacity: 0; pointer-events: none; z-index: 6; }
 #victim.show { animation: victim 5s ease forwards; }
 @keyframes victim { 0% { opacity: 0; transform: translate(-50%, -30px) scale(0.8); } 6% { opacity: 1; transform: translate(-50%, 0) scale(1.08) rotate(-1.5deg); } 10% { transform: translate(-50%, 0) scale(1); } 90% { opacity: 1; } 100% { opacity: 0; transform: translate(-50%, -16px); } }
 #board { max-height: 36vh; overflow-y: auto; text-align: left; font-size: 12px; margin: 6px 0; pointer-events: auto; touch-action: pan-y; }
@@ -531,9 +531,9 @@ body.clean-ui #hud, body.clean-ui #director, body.clean-ui #victim, body.clean-u
 #victim.gossip { background: linear-gradient(90deg, #7048e8, #e64980); }
 
 /* 河道突发事件横幅 / 头顶世界标签 */
-#event-banner { position: fixed; left: 0; right: 0; top: calc(var(--top, 12px) + 96px); padding: 12px 10px; text-align: center; font-size: clamp(17px, 4.6vw, 30px); font-weight: 900; color: #fff; letter-spacing: 1px; text-shadow: 0 3px 0 rgba(0, 0, 0, 0.35); background: linear-gradient(90deg, rgba(232, 89, 12, 0), rgba(232, 89, 12, 0.92) 18%, rgba(194, 37, 92, 0.92) 82%, rgba(194, 37, 92, 0)); opacity: 0; pointer-events: none; z-index: 7; transform: translate3d(0, 0, 0); }
-#event-banner[data-kind="flood"] { background: linear-gradient(90deg, rgba(12, 120, 232, 0), rgba(12, 120, 232, 0.92) 18%, rgba(8, 170, 200, 0.92) 82%, rgba(8, 170, 200, 0)); }
-#event-banner[data-kind="logs"] { background: linear-gradient(90deg, rgba(140, 90, 30, 0), rgba(160, 100, 30, 0.94) 18%, rgba(200, 130, 40, 0.94) 82%, rgba(200, 130, 40, 0)); }
+#event-banner { position: fixed; left: 0; right: 0; top: calc(var(--top, 12px) + 40px); padding: 5px 10px; text-align: center; font-size: clamp(14px, 3.4vw, 20px); font-weight: 900; color: #fff; letter-spacing: 1px; text-shadow: 0 3px 0 rgba(0, 0, 0, 0.35); background: linear-gradient(90deg, rgba(232, 89, 12, 0), rgba(232, 89, 12, 0.72) 18%, rgba(194, 37, 92, 0.72) 82%, rgba(194, 37, 92, 0)); opacity: 0; pointer-events: none; z-index: 7; transform: translate3d(0, 0, 0); }
+#event-banner[data-kind="flood"] { background: linear-gradient(90deg, rgba(12, 120, 232, 0), rgba(12, 120, 232, 0.72) 18%, rgba(8, 170, 200, 0.72) 82%, rgba(8, 170, 200, 0)); }
+#event-banner[data-kind="logs"] { background: linear-gradient(90deg, rgba(140, 90, 30, 0), rgba(160, 100, 30, 0.74) 18%, rgba(200, 130, 40, 0.74) 82%, rgba(200, 130, 40, 0)); }
 #event-banner.show { animation: event-banner 3.4s ease forwards; }
 @keyframes event-banner { 0% { opacity: 0; transform: translate3d(0, -20px, 0) scaleY(0.6); } 8% { opacity: 1; transform: translate3d(0, 0, 0) scaleY(1.1); } 14% { transform: translate3d(0, 0, 0) scaleY(1); } 20%, 40%, 60% { filter: brightness(1.25); } 30%, 50% { filter: brightness(1); } 88% { opacity: 1; } 100% { opacity: 0; } }
 .wtag { position: fixed; left: 0; top: 0; z-index: 4; padding: 3px 9px; border-radius: 999px; font-size: 13px; font-weight: 900; color: #fff; white-space: nowrap; pointer-events: none; will-change: transform; visibility: hidden; background: rgba(12, 28, 48, 0.78); border: 2px solid #fff; }
