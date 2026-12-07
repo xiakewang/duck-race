@@ -987,7 +987,7 @@ async function boot() {
         break;
       case 'shock':
         effects.shockwave(event.position, { radius: SKILLS.shock.radius, amount: 70 });
-        rig.shake(0.55);
+        if (event.mine !== false) rig.shake(0.55); // 联机里别人放的震波没打到我就不抖镜头
         if (event.hits) ui.toast(`💦 震飞 ${event.hits} 只鸭！`);
         break;
       case 'splash':

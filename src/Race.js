@@ -1454,7 +1454,7 @@ export class Race {
 
   // 技能满冷却：大乱斗(单机与联机)更短
   cooldownMax(key) {
-    if (this.net) return key === 'turbo' ? this.net.rules.turboCooldown : SKILLS[key].cooldown;
+    if (this.net) return key === 'turbo' ? this.net.rules.turboCooldown : this.net.rules.shockCooldown;
     return SKILLS[key].cooldown * (this.classic ? 1 : BRAWL_COOLDOWN);
   }
 
@@ -1471,7 +1471,8 @@ export class Race {
 
   // 环形水波弹开周围的鸭。返回命中数，不可用时返回 -1
   useShock() {
-    if (this.net || !this.#ready('shock')) return -1;
+    if (this.net) return this.net.shock();
+    if (!this.#ready('shock')) return -1;
     const p = this.player;
     this.cooldowns.shock = this.cooldownMax('shock');
     const { radius, push } = SKILLS.shock;

@@ -1,12 +1,12 @@
 // 联机会话：WebSocket 收发、本机预测、按快照插值最近的 60 名对手。
 // 挂到 race.net 上之后，Race 的 step / 技能都转到这里；渲染层照旧读 race.ducks。
-import { ITEMS, SKINS, RACE } from '../config.js';
+import { ITEMS, SKINS, RACE, SWAP, MONSTER } from '../config.js';
 import { BASE_COLORS } from '../catalog.js';
 import { state } from '../profile.js';
 import { makeDuck } from '../Race.js';
 import { api, wsUrl, deviceId } from './api.js';
 import { decode, FLAG, SNAP } from './protocol.js';
-import { NET, createBody, stepBody, useTurbo, buildBoxes, buildLairs, lairState, lairStrikes, finishS, halfAt, roomMode, rulesOf, wander, grow, slipOn, zapped, bumpedBy } from './sim.js';
+import { NET, createBody, stepBody, useTurbo, buildBoxes, buildLairs, lairState, lairStrikes, finishS, halfAt, roomMode, rulesOf, wander, grow, slipOn, zapped, bumpedBy, useShock, hookPull, BAIT_WARN } from './sim.js';
 import { separate } from './separate.js';
 
 const SLOTS = NET.near + 1; // id 0 是自己，1~60 给对手复用
@@ -128,6 +128,14 @@ export class Online {
     } else if (m.t === 'top') {
       this.leader = m.names[0]?.[0] ?? 0;
       this.race.leaders = m.names.map(([pid, name]) => ({ name, isPlayer: pid === this.pid }));
+    } else if (m.t === 'body') {
+      Object.assign(this.body, m.b);
+      if ('s' in m.b) Object.assign(this.race.player, { s: m.b.s, l: m.b.l });
+    } else if (m.t === 'noTarget') {
+      this.race.player.item = m.key;
+      this.race.events.push(m.key === 'swap' ? { type: 'swapBlocked' } : { type: 'noTarget', key: m.key });
+    } else if (m.t === 'shocked') {
+      this.hooks.toast(m.n ? `震开 ${m.n} 只鸭！` : '周围没有鸭');
     } else if (m.t === 'bump') {
       bumpedBy(this.body, m.side);
       this.race.player.spring.trigger(3.4);
@@ -138,6 +146,7 @@ export class Online {
       if (m.k === 'soap') return this.#addSoap(m, duck);
       if (m.k === 'soapHit') return this.#soapHit(m.id, duck);
       if (m.k === 'zap') return this.#zap(duck, m.targets);
+      if (!m.pid) return this.#itemFx(m);
       if (!duck) return;
       if (m.k === 'shield') {
         duck.shield = ITEMS.shield.duration;
@@ -208,6 +217,110 @@ export class Online {
     }
     if (from) race.events.push({ type: 'zap', from, targets });
     if (from === race.player && !pids.length) this.hooks.toast('附近没有目标…');
+  }
+
+  // 消息里的 [pid, s, l, 名次] → 鸭子；不在近景里就按位置造个只用来画特效的替身
+  #resolve([pid, s, l, rank]) {
+    const real = this.#duckOf(pid);
+    if (real) {
+      if (!real.isPlayer) real.rank = rank;
+      return real;
+    }
+    const stub = makeDuck({ id: -1, pid, s, l, name: this.profiles.get(pid)?.name ?? '…', rank });
+    this.race.track.toWorld(s, l, stub.position);
+    return stub;
+  }
+
+  #itemFx(m) {
+    const { race } = this;
+    const me = race.player;
+    const from = m.from && this.#resolve(m.from);
+    const target = m.target && this.#resolve(m.target);
+    const targets = (m.targets ?? []).map((r) => this.#resolve(r));
+    const used = (key) => from === me && race.events.push({ type: 'item', duck: me, key });
+    const struck = (hit) => hit && this.hooks.hit();
+    if (m.k === 'shock') {
+      for (const d of targets) d.spring.trigger(3.5);
+      struck(targets.includes(me));
+      race.events.push({ type: 'shock', position: from.position.clone(), mine: targets.includes(me) });
+    } else if (m.k === 'freeze') {
+      for (const d of targets) d.frozen = ITEMS.freeze.duration;
+      struck(targets.includes(me));
+      used('freeze');
+      race.events.push({ type: 'freeze', from, targets, radius: ITEMS.freeze.radius });
+    } else if (m.k === 'bomb') {
+      target.bomb = m.fuse;
+      struck(target === me);
+      used('bomb');
+      race.quip(target, 'zap');
+      race.events.push({ type: 'bombThrow', from, target });
+    } else if (m.k === 'bombPass') {
+      from.bomb = 0;
+      target.bomb = m.fuse;
+      race.events.push({ type: 'bombPass', from, to: target });
+    } else if (m.k === 'blast') {
+      from.bomb = 0;
+      for (const d of targets) {
+        d.air = d.airDur = 1.3;
+        d.spring.trigger(3.8);
+      }
+      struck(targets.includes(me));
+      race.events.push({ type: 'bombBlast', duck: from, from: null, hits: targets.length, position: from.position.clone(), radius: ITEMS.bomb.radius });
+    } else if (m.k === 'bait') {
+      race.baits.push({ target, t: ITEMS.bait.delay });
+      used('bait');
+      race.events.push({ type: 'baitDrop', from, target });
+    } else if (m.k === 'tentacle') {
+      const list = race.hazards.monsters;
+      const monster = { s: m.s, l: m.l, state: 'warn', t: 0, warnTime: BAIT_WARN, target: null, targets: [], throwTo: 0, from: null, temp: true };
+      const i = list.findIndex((x) => x.s > m.s);
+      list.splice(i < 0 ? list.length : i, 0, monster);
+      race.events.push({ type: 'monsterWarn', monster });
+    } else if (m.k === 'hook') {
+      race.hooks.push({ from, target, t: 0 });
+      if (from === me) this.body.vs += 5;
+      struck(target === me);
+      used('hook');
+      race.events.push({ type: 'hook', from, target });
+    } else if (m.k === 'swap') {
+      const a = this.#resolve(m.a);
+      const b = this.#resolve(m.b);
+      race.swaps.push({ a, b, t: 0 });
+      if (a === me) race.events.push({ type: 'item', duck: me, key: 'swap' });
+      race.events.push({ type: 'swapStart', a, b });
+    } else if (m.k === 'swapDone') {
+      const a = this.#resolve(m.a);
+      const b = this.#resolve(m.b);
+      for (const d of [a, b]) {
+        race.face(d, 'derpy', SWAP.face);
+        d.spring.trigger(3.5);
+        d.visS = undefined; // 瞬移，不做平滑
+      }
+      race.events.push({ type: 'swapDone', a, b });
+    }
+  }
+
+  // 抓钩、诱饵标记、换位光束、炸弹引信：画面用的计时器
+  #itemTimers(dt) {
+    const { race } = this;
+    const me = race.player;
+    for (let i = race.hooks.length - 1; i >= 0; i--) {
+      const h = race.hooks[i];
+      h.t += dt;
+      if (h.t > ITEMS.hook.time + 0.25) race.hooks.splice(i, 1);
+      else hookPull(h.from === me ? this.body : null, h.target === me ? this.body : null, h.t, dt);
+    }
+    for (let i = race.baits.length - 1; i >= 0; i--) if ((race.baits[i].t -= dt) <= 0) race.baits.splice(i, 1);
+    for (let i = race.swaps.length - 1; i >= 0; i--) if ((race.swaps[i].t += dt) >= SWAP.beam) race.swaps.splice(i, 1);
+    for (const duck of race.ducks) {
+      duck.bomb = Math.max(0, duck.bomb - dt);
+      if (!duck.air) continue;
+      // 被炸上天翻两圈
+      duck.air = Math.max(0, duck.air - dt);
+      const u = 1 - duck.air / duck.airDur;
+      duck.lift = duck.air ? 16.8 * u * (1 - u) : 0;
+      duck.flip = duck.air ? 4 * Math.PI * u * u * (3 - 2 * u) : 0;
+    }
   }
 
   #dress(duck, name, look) {
@@ -300,11 +413,20 @@ export class Online {
     return true;
   }
 
+  shock() {
+    if (this.rules.auto || !this.race.running || !useShock(this.body, this.rules.shockCooldown)) return -1;
+    this.send({ t: 'shock' });
+    this.race.events.push({ type: 'shock', position: this.race.player.position.clone() });
+    return -1; // 命中数由服务器回报
+  }
+
   useItem() {
     const key = this.race.player.item;
     if (this.rules.auto || !key || !this.race.running) return false;
     this.race.player.item = null;
     this.send({ t: 'item' });
+    // 这几样的结果要等服务器选目标
+    if (['bomb', 'freeze', 'bait', 'hook', 'swap'].includes(key)) return true;
     this.race.events.push({ type: 'item', duck: this.race.player, key });
     if (key === 'nitro') {
       this.body.nitro = ITEMS.nitro.duration;
@@ -367,10 +489,11 @@ export class Online {
     Object.assign(player, {
       s: body.s, l: body.l, vs: racing ? body.vs : 0, vl: body.vl, drift: body.drift, driftCharge: body.driftT,
       boost: body.boost, boostMul: body.boostMul, turbo: body.turbo, nitro: body.nitro,
-      swirl: body.spin > 0 ? body.spin * 9 : 0, shield: body.shield, giant: body.giant, asleep: this.asleep && !auto
+      swirl: body.spin > 0 ? body.spin * 9 : 0, shield: body.shield, giant: body.giant, frozen: body.frozen, asleep: this.asleep && !auto
     });
     player.kick = Math.max(0, player.kick - dt * 3);
     race.cooldowns.turbo = body.turboCd;
+    race.cooldowns.shock = body.shockCd;
     if (racing && body.s >= finishS(this.distance)) body.finished = true;
 
     // 对手：按最近一次快照匀速外推，指数追赶
@@ -392,6 +515,7 @@ export class Online {
       duck.asleep = Boolean(t.flags & FLAG.asleep);
       duck.shield = Math.max(0, (duck.shield ?? 0) - dt);
       duck.giant = Math.max(0, duck.giant - dt);
+      duck.frozen = Math.max(0, duck.frozen - dt);
     }
     // 近景鸭群(含自己)互相推开，避免模型叠在一起
     separate(race.ducks, dt, (s) => halfAt(s, this.distance) - RACE.duckRadius);
@@ -403,6 +527,7 @@ export class Online {
     }
     this.#hazards(dt, racing);
     this.#soaps(dt);
+    this.#itemTimers(dt);
   }
 
   // 肥皂：抛出 0.5 秒落水，到时间消失；踩没踩中以服务器为准
@@ -428,7 +553,18 @@ export class Online {
   #hazards(dt, racing) {
     const { race } = this;
     const t = race.elapsed;
-    for (const lair of race.hazards.monsters) {
+    for (let i = race.hazards.monsters.length - 1; i >= 0; i--) {
+      const lair = race.hazards.monsters[i];
+      if (lair.temp) {
+        // 诱饵招来的临时触手：预警 → 拍出 → 缩回消失
+        lair.t += dt;
+        if (lair.state === 'warn' && lair.t >= lair.warnTime) {
+          lair.state = 'cooldown';
+          lair.t = 0;
+          race.events.push({ type: 'splash', position: race.track.toWorld(lair.s, lair.l) });
+        } else if (lair.state === 'cooldown' && lair.t >= MONSTER.cooldown) race.hazards.monsters.splice(i, 1);
+        continue;
+      }
       Object.assign(lair, racing ? lairState(lair, t) : { state: 'idle', t: 0 });
       if (racing && lairStrikes(lair, t - dt, t) && Math.abs(lair.s - race.player.s) < 40) {
         race.events.push({ type: 'splash', position: race.track.toWorld(lair.s, lair.l) });

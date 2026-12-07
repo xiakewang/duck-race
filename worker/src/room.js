@@ -1,12 +1,14 @@
 // 一个房间 = 一场比赛。玩法由房间名决定(见 sim.roomMode)：大漂流 / 真人匹配自动倒计时，好友房房主发车。服务器权威模拟，零人机。
 import { DurableObject } from 'cloudflare:workers';
-import { ITEMS, RACE } from '../../src/config.js';
+import { ITEMS, RACE, SKILLS, SWAP } from '../../src/config.js';
 import { RANKED, DRIFT_REWARD, pointsFor, multiplierOf, nextOpening } from '../../src/net/rank.js';
-import { NET, createBody, stepBody, useTurbo, buildBoxes, buildLairs, lairStrikes, grab, finishS, roomMode, rulesOf, rollOnlineItem, wander, halfAt, hittable, canSlip, grow, slipOn, zapped, bumpedBy } from '../../src/net/sim.js';
+import { NET, createBody, stepBody, useTurbo, buildBoxes, buildLairs, lairStrikes, grab, finishS, roomMode, rulesOf, rollOnlineItem, wander, halfAt, hittable, canSlip, grow, slipOn, zapped, bumpedBy, useShock, blown, freeze, hooked, hookPull, BAIT_WARN } from '../../src/net/sim.js';
 import { writeNear, writeFar, encodeSnap, flagsOf, sanitizeLook, cleanName, SKIN_KEYS, NEAR_SIZE, FAR_SIZE, FAR } from '../../src/net/protocol.js';
 
 const TICK = 100;
 const SOAP_BUCKET = 4;
+// 特效消息里指代一只鸭：不在对方视野里时，客户端按位置画个替身
+const ref = (q) => [q.pid, Math.round(q.body.s * 10) / 10, Math.round(q.body.l * 10) / 10, q.i + 1];
 const snapEvery = (n) => (n <= 100 ? 100 : n <= 500 ? 200 : n <= 2000 ? 300 : 600);
 const farEvery = (n) => (n <= 500 ? 1000 : n <= 2000 ? 2000 : 3000);
 export const clampDistance = (d) => Math.min(10000, Math.max(500, Math.round(Number(d) || 3000)));
@@ -252,6 +254,9 @@ export class RaceRoom extends DurableObject {
     } else if (m.t === 'item') {
       this.#act(p);
       if (this.#running()) this.#useItem(p);
+    } else if (m.t === 'shock') {
+      this.#act(p);
+      if (this.#running() && useShock(p.body, this.rules.shockCooldown)) this.#shock(p);
     }
   }
 
@@ -272,6 +277,16 @@ export class RaceRoom extends DurableObject {
   #useItem(p) {
     const key = p.item;
     if (!key || p.body.finished) return;
+    // 需要目标的道具：没有合适目标就留在手里，稍后再试
+    let aim = null;
+    if (key === 'bomb' || key === 'bait' || key === 'hook' || key === 'swap') {
+      aim = this.#aim(p, key);
+      if (!aim) {
+        p.itemAt = this.simTime + 1;
+        if (!this.rules.auto) this.#send(p.ws, { t: 'noTarget', key });
+        return;
+      }
+    }
     p.item = null;
     const near = this.#around(p, 30);
     const fx = (message) => {
@@ -323,6 +338,167 @@ export class RaceRoom extends DurableObject {
       for (const q of targets) zapped(q.body);
       const text = JSON.stringify({ t: 'fx', k: 'zap', pid: p.pid, targets: targets.map((q) => q.pid) });
       for (const q of new Set([p, ...near, ...targets])) this.#send(q.ws, text);
+    } else if (key === 'freeze') {
+      const hit = near.filter((q) => q !== p && hittable(q.body) && Math.hypot(q.body.s - p.body.s, q.body.l - p.body.l) <= ITEMS.freeze.radius);
+      for (const q of hit) {
+        freeze(q.body);
+        this.#sync(q);
+      }
+      this.#tell([p, ...near], { t: 'fx', k: 'freeze', from: ref(p), targets: hit.map(ref) });
+    } else if (key === 'bomb') {
+      aim.bomb = ITEMS.bomb.fuse;
+      aim.bombCool = ITEMS.bomb.cool;
+      this.bombs.add(aim);
+      this.#tell([p, aim, ...near], { t: 'fx', k: 'bomb', from: ref(p), target: ref(aim), fuse: aim.bomb });
+    } else if (key === 'bait') {
+      this.baits.push({ target: aim, t: ITEMS.bait.delay });
+      this.#tell([p, aim, ...this.#around(aim, 30)], { t: 'fx', k: 'bait', from: ref(p), target: ref(aim) });
+    } else if (key === 'hook') {
+      p.body.vs += 5;
+      hooked(aim.body);
+      this.hooks.push({ from: p, target: aim, t: 0 });
+      this.#sync(aim);
+      this.#tell([p, aim, ...near], { t: 'fx', k: 'hook', from: ref(p), target: ref(aim) });
+    } else if (key === 'swap') {
+      p.body.guard = aim.body.guard = SWAP.beam + SWAP.protect;
+      this.swaps.push({ a: p, b: aim, t: SWAP.beam });
+      this.#tell([p, aim, ...near, ...this.#around(aim, 30)], { t: 'fx', k: 'swap', a: ref(p), b: ref(aim) });
+    }
+  }
+
+  #tell(list, message) {
+    const text = JSON.stringify(message);
+    for (const q of new Set(list)) this.#send(q.ws, text);
+  }
+
+  // 服务器改了某只鸭的状态：把结果同步给本人，让本机预测跟上
+  #sync(q, moved = false) {
+    const d = q.body;
+    const b = { vs: d.vs, vl: d.vl, spin: d.spin, slow: d.slow, frozen: d.frozen, boost: d.boost, turbo: d.turbo, nitro: d.nitro, drift: d.drift, driftT: d.driftT };
+    if (moved) Object.assign(b, { s: d.s, l: d.l });
+    this.#send(q.ws, { t: 'body', b });
+  }
+
+  // 与单机同样的选目标规则，名次用服务器当前排序
+  #aim(p, key) {
+    const me = p.body;
+    const ok = (q) => q !== p && !q.body.finished && q.body.shield <= 0;
+    const dist = (q) => Math.hypot(q.body.s - me.s, q.body.l - me.l);
+    const closest = (list) => list.sort((a, b) => dist(a) - dist(b))[0] ?? null;
+    if (key === 'bait') {
+      const first = this.order.find((q) => !q.body.finished);
+      if (first && first !== p) return ok(first) ? first : null;
+      return closest(this.#around(p, 30).filter((q) => ok(q) && q.body.s < me.s && me.s - q.body.s < 40));
+    }
+    if (key === 'hook') {
+      return closest(this.#around(p, 30).filter((q) => ok(q) && q.body.s - me.s > 1.5 && q.body.s - me.s < ITEMS.hook.range && Math.abs(q.body.l - me.l) < 9));
+    }
+    if (key === 'bomb') {
+      const list = this.#around(p, 30).filter((q) => ok(q) && q.body.giant <= 0 && !q.bomb && dist(q) < ITEMS.bomb.range);
+      const ahead = (q) => dist(q) + (q.body.s > me.s ? 0 : 1000);
+      return list.sort((a, b) => ahead(a) - ahead(b))[0] ?? null;
+    }
+    // 换位：落后时抢前排，领先时和附近名次互换
+    if (me.guard > 0) return null;
+    const usable = (q) => ok(q) && q.body.guard <= 0 && q.body.immune <= 0;
+    const rank = p.i + 1;
+    const pool = rank > SWAP.protectedRank
+      ? this.order.slice(0, Math.min(SWAP.topTargets, p.i)).filter(usable)
+      : this.order.slice(Math.max(0, p.i - SWAP.window), p.i + SWAP.window + 1).filter(usable);
+    return pool.length ? pool[Math.floor(Math.random() * pool.length)] : null;
+  }
+
+  // 主动技能「震波」
+  #shock(p) {
+    const { radius, push } = SKILLS.shock;
+    const me = p.body;
+    const near = this.#around(p, 30);
+    const hits = [];
+    for (const q of near) {
+      const d = q.body;
+      const dist = Math.hypot(d.s - me.s, d.l - me.l);
+      if (q === p || !hittable(d) || dist > radius) continue;
+      blown(d, d.s - me.s, d.l - me.l, push * (1 - 0.5 * (dist / radius)), 0.7);
+      this.#sync(q);
+      hits.push(q);
+    }
+    // 手动场自己已经本地播过特效
+    this.#tell(this.rules.auto ? near : near.filter((q) => q !== p), { t: 'fx', k: 'shock', from: ref(p), targets: hits.map(ref) });
+    if (!this.rules.auto) this.#send(p.ws, { t: 'shocked', n: hits.length });
+  }
+
+  // 炸弹引信与传递、抓钩、诱饵触手、换位
+  #items(dt) {
+    for (const p of [...this.bombs]) {
+      const d = p.body;
+      p.bombCool -= dt;
+      p.bomb -= dt;
+      if (d.finished) {
+        p.bomb = 0;
+        this.bombs.delete(p);
+        continue;
+      }
+      const around = this.#around(p, 12);
+      if (p.bomb <= 0) {
+        p.bomb = 0;
+        this.bombs.delete(p);
+        const { radius, push } = ITEMS.bomb;
+        const hits = [];
+        for (const q of around) {
+          const dist = Math.hypot(q.body.s - d.s, q.body.l - d.l);
+          if (!hittable(q.body) || dist > radius) continue;
+          blown(q.body, q.body.s - d.s, q.body.l - d.l, push * (1 - 0.5 * (dist / radius)), 1.3);
+          q.body.slow = Math.max(q.body.slow, 1.8);
+          this.#sync(q);
+          hits.push(q);
+        }
+        this.#tell(this.#around(p, 30), { t: 'fx', k: 'blast', from: ref(p), targets: hits.map(ref) });
+        continue;
+      }
+      if (p.bombCool > 0) continue;
+      const next = around.find((q) => q !== p && !q.bomb && hittable(q.body) && Math.hypot(q.body.s - d.s, q.body.l - d.l) < RACE.duckRadius * 2.4);
+      if (!next) continue;
+      next.bomb = p.bomb;
+      next.bombCool = ITEMS.bomb.cool;
+      p.bomb = 0;
+      this.bombs.delete(p);
+      this.bombs.add(next);
+      this.#tell(this.#around(p, 30), { t: 'fx', k: 'bombPass', from: ref(p), target: ref(next), fuse: next.bomb });
+    }
+    for (let i = this.hooks.length - 1; i >= 0; i--) {
+      const h = this.hooks[i];
+      h.t += dt;
+      const { from, target } = h;
+      if (h.t > ITEMS.hook.time + 0.25 || from.body.finished || target.body.finished) this.hooks.splice(i, 1);
+      else hookPull(from.body, target.body, h.t, dt);
+    }
+    for (let i = this.baits.length - 1; i >= 0; i--) {
+      const bait = this.baits[i];
+      if ((bait.t -= dt) > 0) continue;
+      this.baits.splice(i, 1);
+      const d = bait.target.body;
+      if (d.finished) continue;
+      const strike = { s: d.s + Math.max(d.vs, 6) * BAIT_WARN, l: d.l, t: BAIT_WARN, target: bait.target };
+      this.strikes.push(strike);
+      this.#tell(this.#around(bait.target, 30), { t: 'fx', k: 'tentacle', s: strike.s, l: strike.l });
+    }
+    for (let i = this.strikes.length - 1; i >= 0; i--) {
+      const strike = this.strikes[i];
+      if ((strike.t -= dt) > 0) continue;
+      this.strikes.splice(i, 1);
+      for (const q of this.#around(strike.target, 12)) if (grab(q.body, strike)) this.#send(q.ws, { t: 'grab' });
+    }
+    for (let i = this.swaps.length - 1; i >= 0; i--) {
+      const swap = this.swaps[i];
+      if ((swap.t -= dt) > 0) continue;
+      this.swaps.splice(i, 1);
+      const { a, b } = swap;
+      if (a.body.finished || b.body.finished) continue;
+      for (const key of ['s', 'l', 'vs', 'vl']) [a.body[key], b.body[key]] = [b.body[key], a.body[key]];
+      [a.boxI, b.boxI] = [b.boxI, a.boxI]; // 道具箱进度跟着位置走
+      this.#sync(a, true);
+      this.#sync(b, true);
+      this.#tell([a, b, ...this.#around(a, 20), ...this.#around(b, 20)], { t: 'fx', k: 'swapDone', a: ref(a), b: ref(b) });
     }
   }
 
@@ -395,6 +571,11 @@ export class RaceRoom extends DurableObject {
     this.lastTick = this.startAt;
     this.soaps = new Map();
     this.soapSeq = 0;
+    this.bombs = new Set();
+    this.hooks = [];
+    this.baits = [];
+    this.strikes = [];
+    this.swaps = [];
     // 随机排位，最多 30 排(万人时同排重叠，反正没有碰撞)
     const list = [...this.players.values()];
     for (let i = list.length - 1; i > 0; i--) {
@@ -405,6 +586,7 @@ export class RaceRoom extends DurableObject {
       p.body = createBody(NET.startS - (Math.floor(i / 10) % 30) * 1.8, ((i % 10) - 4.5) * 1.6);
       p.lastAction = this.startAt;
       p.i = i;
+      p.bomb = 0;
       p.turboAt = 1 + Math.random() * 4; // 自动场错开首次冲刺
     });
     this.order = list;
@@ -457,12 +639,17 @@ export class RaceRoom extends DurableObject {
       // 大漂流：道具到手、冲刺冷却好，立即自动释放
       if (rules.auto && !d.finished) {
         if (p.item && this.simTime >= p.itemAt) this.#useItem(p);
-        if (this.simTime >= p.turboAt) useTurbo(d, rules.turboCooldown);
+        if (this.simTime >= p.turboAt) {
+          useTurbo(d, rules.turboCooldown);
+          // 震波只在身边有鸭时放
+          if (d.shockCd <= 0 && this.#around(p, 6).some((q) => q !== p && Math.hypot(q.body.s - d.s, q.body.l - d.l) <= SKILLS.shock.radius) && useShock(d, rules.shockCooldown)) this.#shock(p);
+        }
       }
       if (!d.finished && d.s >= finish) crossed.push(p);
     }
     if (rules.brawl) this.#bump();
     this.#trample();
+    this.#items(dt);
     for (const lair of this.lairs) {
       if (!lairStrikes(lair, t0, this.simTime)) continue;
       for (const p of this.players.values()) if (grab(p.body, lair)) this.#send(p.ws, { t: 'grab' });

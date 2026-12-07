@@ -37,14 +37,18 @@ export function rulesOf(mode) {
     ranked: mode === 'classic' || mode === 'brawl',
     brawl,                                           // 道具箱更密、冲刺冷却更短、鸭子互相弹开
     boxSpacing: brawl ? 55 : 90,
-    turboCooldown: SKILLS.turbo.cooldown * (brawl ? BRAWL_COOLDOWN : 1)
+    turboCooldown: SKILLS.turbo.cooldown * (brawl ? BRAWL_COOLDOWN : 1),
+    shockCooldown: SKILLS.shock.cooldown * (brawl ? BRAWL_COOLDOWN : 1)
   };
 }
 // 大漂流里没人操控：让鸭子在水里轻轻摆动(前后端同一公式)
 export const wander = (pid, t) => Math.sin(t * 0.45 + pid * 2.399) * 0.2;
 
 // 道具箱开出的联机道具
-const ONLINE_ITEMS = [['ink', 0.2], ['shockwave', 0.15], ['shield', 0.13], ['nitro', 0.17], ['giant', 0.1], ['soap', 0.13], ['zap', 0.12]];
+const ONLINE_ITEMS = [
+  ['ink', 0.13], ['nitro', 0.13], ['shockwave', 0.1], ['shield', 0.09], ['soap', 0.09], ['zap', 0.09],
+  ['bomb', 0.08], ['giant', 0.07], ['freeze', 0.07], ['bait', 0.06], ['hook', 0.06], ['swap', 0.03]
+];
 export function rollOnlineItem(random = Math.random) {
   let r = random();
   return ONLINE_ITEMS.find(([, weight]) => (r -= weight) < 0)?.[0] ?? 'nitro';
@@ -57,14 +61,23 @@ export function halfAt(s, distance) {
 }
 
 export const createBody = (s = NET.startS, l = 0) => ({
-  s, l, vs: 0, vl: 0, boost: 0, boostDur: 1, boostPower: 1, boostMul: 1, turbo: 0, turboCd: 0, nitro: 0, slow: 0, spin: 0, immune: 0, shield: 0, giant: 0, slip: 0, bumped: 0,
+  s, l, vs: 0, vl: 0, boost: 0, boostDur: 1, boostPower: 1, boostMul: 1, turbo: 0, turboCd: 0, nitro: 0, slow: 0, spin: 0, immune: 0, shield: 0, giant: 0, slip: 0, bumped: 0, frozen: 0, shockCd: 0, guard: 0,
   drift: 0, driftT: 0, finished: false
 });
 
 // input: { steer: -1..1, drift: bool }；asleep 时一律视为零输入。返回本步触发的漂移喷射段位(0 表示没有)
 export function stepBody(d, input, dt, distance, asleep = false) {
-  for (const key of ['boost', 'turbo', 'turboCd', 'nitro', 'slow', 'spin', 'immune', 'shield', 'giant', 'slip', 'bumped']) d[key] = Math.max(0, d[key] - dt);
+  for (const key of ['boost', 'turbo', 'turboCd', 'nitro', 'slow', 'spin', 'immune', 'shield', 'giant', 'slip', 'bumped', 'frozen', 'shockCd', 'guard']) d[key] = Math.max(0, d[key] - dt);
   const half = halfAt(d.s, distance) - RACE.duckRadius;
+  // 冰壶：失去操控，只顺着当前速度惯性滑行
+  if (d.frozen > 0 && !d.finished) {
+    d.drift = d.driftT = 0;
+    d.vs *= Math.exp(-0.25 * dt);
+    d.vl *= Math.exp(-0.6 * dt);
+    d.s += d.vs * dt;
+    d.l = clamp(d.l + d.vl * dt, -half, half);
+    return 0;
+  }
   const steer = asleep ? 0 : clamp(input.steer || 0, -1, 1);
   const drift = !asleep && Boolean(input.drift);
   let level = 0;
@@ -121,7 +134,7 @@ export function stepBody(d, input, dt, distance, asleep = false) {
 }
 
 export function useTurbo(d, cooldown = SKILLS.turbo.cooldown) {
-  if (d.turboCd > 0 || d.finished) return false;
+  if (d.turboCd > 0 || d.finished || d.frozen > 0) return false;
   d.turbo = SKILLS.turbo.duration;
   d.turboCd = cooldown;
   return true;
@@ -157,6 +170,40 @@ export function bumpedBy(d, side) {
   d.slow = Math.max(d.slow, 1);
   d.bumped = 2;
 }
+
+export function useShock(d, cooldown = SKILLS.shock.cooldown) {
+  if (d.shockCd > 0 || d.finished || d.frozen > 0) return false;
+  d.shockCd = cooldown;
+  return true;
+}
+// 被气浪/爆炸震开：(ds, dl) 是相对爆心的位置，k 是力度，spin 秒内失控
+export function blown(d, ds, dl, k, spin) {
+  const dist = Math.hypot(ds, dl) || 1;
+  d.vs = Math.max(0, d.vs * 0.55 + (ds / dist) * k * 0.7);
+  d.vl += (dl / dist || (Math.random() < 0.5 ? -1 : 1)) * k * 1.1;
+  d.boost = d.turbo = d.nitro = d.drift = d.driftT = 0;
+  d.spin = Math.max(d.spin, spin);
+}
+export function freeze(d) {
+  d.frozen = ITEMS.freeze.duration;
+  d.boost = d.turbo = d.nitro = d.drift = d.driftT = 0;
+}
+export function hooked(d) {
+  d.vs = Math.max(0, d.vs - 6);
+  d.slow = Math.max(d.slow, 1.2);
+  d.boost = d.turbo = 0;
+}
+// 抓钩拉扯一步：自己往前拽、目标往后拖；拉完给一段小喷
+export function hookPull(from, target, t, dt) {
+  const { time, pullSelf, pullFoe } = ITEMS.hook;
+  if (from && t < time) from.s += Math.max(0, Math.min((target?.s ?? from.s + 20) - from.s - 1.8, pullSelf * dt));
+  if (target && t < time) target.s = Math.max(NET.startS, target.s - pullFoe * dt);
+  if (from && t >= time && t - dt < time) {
+    from.boost = from.boostDur = 1;
+    from.boostPower = 1.5;
+  }
+}
+export const BAIT_WARN = 0.45; // 诱饵触手钻出前的预警
 
 /* ---------------------------------------------------------------- 机关(按距离与开赛时间确定) */
 
