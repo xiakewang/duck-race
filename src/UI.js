@@ -1,15 +1,17 @@
 // DOM 界面层
 import { CLASSIC, GAME, isClassic, DUCK_COUNTS, SKINS, SKIN_GROUPS, FINISHES, ACCESSORIES, MODEL_OPTIONS, ITEMS, PLAYER, SKILLS, RACE, DRIFT, COURSES, COURSE } from './config.js';
 import { Scroller } from './Scroller.js';
+import { TRAILS, BASE_COLORS, sourceOf, refOfSkin } from './catalog.js';
+import { owns, colorCount } from './profile.js';
 
 const $ = (id) => document.getElementById(id);
-const STAMP_COLORS = ['#ff4d5a', '#ff9a2e', '#ffd92e', '#4ecb63', '#2fd0d0', '#4a8dff', '#a56bff'];
-const STAMPS_OWNED = 5; // 占位数据
 const pickKeys = (dictionary, keys) => Object.fromEntries(keys.map((k) => [k, dictionary[k]]));
 
 export class UI {
-  constructor({ onCount, onStart, onNatureStart, onRestart, onTurbo, onShock, onItem, onDrift, onLookChange, onName, onRandomName, onCourse, onDrawerToggle, onMuteToggle, onGameMode }) {
+  constructor({ onCount, onStart, onRestart, onTurbo, onShock, onItem, onDrift, onLookChange, onName, onRandomName, onCourse, onDrawerToggle, onMuteToggle, onGameMode, onLocked, onStamps }) {
     this.onDrawerToggle = onDrawerToggle;
+    this.onLocked = onLocked;
+    this.lastColor = BASE_COLORS.includes(PLAYER.skin) ? PLAYER.skin : 'classic';
     this.drawerOpen = false;
     this.scrollers = [];
 
@@ -20,14 +22,13 @@ export class UI {
       return li;
     });
 
-    STAMP_COLORS.forEach((color, i) => {
+    this.stampDots = BASE_COLORS.map((key) => {
       const dot = document.createElement('i');
-      dot.style.setProperty('--c', color);
-      if (i < STAMPS_OWNED) dot.className = 'on';
+      dot.style.setProperty('--c', SKINS[key].body ?? '#ffd92e');
       $('stamp-dots').appendChild(dot);
+      return [key, dot];
     });
-    $('stamp-count').textContent = `(${STAMPS_OWNED}/${STAMP_COLORS.length})`;
-    $('stamps').addEventListener('click', () => this.toast('7色集邮即将开放'));
+    $('stamps').addEventListener('click', () => onStamps?.());
 
     this.#buildMenu(onLookChange, onName, onCourse, onCount);
     this.modeButtons = [...document.querySelectorAll('[data-game-mode]')];
@@ -40,7 +41,6 @@ export class UI {
     }
     this.syncGameMode();
     $('start-btn').addEventListener('click', onStart);
-    $('nature-start-btn').addEventListener('click', () => onNatureStart?.());
     $('again-btn').addEventListener('click', onRestart);
     $('mute-btn').addEventListener('click', () => onMuteToggle?.());
     $('random-name-btn').addEventListener('click', () => {
@@ -53,13 +53,8 @@ export class UI {
     $('workshop-btn').addEventListener('click', () => this.setDrawerOpen(!this.drawerOpen));
     $('workshop-close').addEventListener('click', () => this.setDrawerOpen(false));
     $('drawer-done').addEventListener('click', () => this.setDrawerOpen(false));
-    $('daily-pill').addEventListener('click', () => this.setDailyOpen(true));
-    $('daily-close').addEventListener('click', () => this.setDailyOpen(false));
-    $('daily-backdrop').addEventListener('click', () => this.setDailyOpen(false));
     addEventListener('keydown', (e) => {
-      if (e.key !== 'Escape') return;
-      if (!$('daily-modal').hidden) this.setDailyOpen(false);
-      else if (this.drawerOpen) this.setDrawerOpen(false);
+      if (e.key === 'Escape' && this.drawerOpen && $('modal').hidden) this.setDrawerOpen(false);
     });
 
     $('total').textContent = RACE.duckCount;
@@ -118,8 +113,8 @@ export class UI {
   #buildMenu(onChange, onName, onCourse, onCount) {
     const groups = [];
     const scrollers = this.scrollers;
-    // picked(key) 判断是否选中；pick(key) 修改 PLAYER
-    const row = (id, options, picked, pick) => {
+    // picked(key) 判断是否选中；pick(key) 修改 PLAYER；refOf(key) 给出资产引用(用于上锁与来源标签)
+    const row = (id, options, picked, pick, refOf) => {
       const scroller = new Scroller($(id));
       scrollers.push(scroller);
       const buttons = Object.entries(options).map(([key, option]) => {
@@ -134,6 +129,10 @@ export class UI {
         }
         button.append(option.label);
         button.addEventListener('click', () => {
+          if (refOf && !owns(refOf(key))) {
+            this.onLocked?.(refOf(key));
+            return;
+          }
           pick(key);
           refresh();
           onChange();
@@ -141,16 +140,31 @@ export class UI {
         scroller.list.appendChild(button);
         return [key, button];
       });
-      groups.push({ buttons, picked, scroller });
+      groups.push({ buttons, picked, scroller, refOf });
     };
     const refresh = () => {
-      for (const { buttons, picked } of groups) {
-        for (const [key, button] of buttons) button.setAttribute('aria-pressed', String(picked(key)));
+      for (const { buttons, picked, refOf } of groups) {
+        for (const [key, button] of buttons) {
+          button.setAttribute('aria-pressed', String(picked(key)));
+          if (refOf) this.#decorate(button, refOf(key));
+        }
       }
-      // 特别皮肤接管材质，质感选项暂时无效
-      $('finish-row').classList.toggle('muted', Boolean(SKINS[PLAYER.skin].special));
+      // 限定整套皮肤接管颜色与材质：收起这两行，给一个换回按钮，避免点了没反应
+      const special = Boolean(SKINS[PLAYER.skin].special);
+      if (!special) this.lastColor = PLAYER.skin;
+      $('finish-row').hidden = $('color-row').hidden = special;
+      $('special-note').hidden = !special;
+      if (special) $('special-note-name').textContent = SKINS[PLAYER.skin].label;
+      for (const [key, dot] of this.stampDots) dot.classList.toggle('on', owns(`color:${key}`));
+      $('stamp-count').textContent = `(${colorCount()}/${BASE_COLORS.length})`;
     };
-    const skinRow = (id, keys) => row(id, pickKeys(SKINS, keys), (k) => PLAYER.skin === k, (k) => (PLAYER.skin = k));
+    // 再点一次正在穿的限定皮肤即脱下
+    const skinRow = (id, keys) => row(id, pickKeys(SKINS, keys), (k) => PLAYER.skin === k, (k) => (PLAYER.skin = PLAYER.skin === k && SKINS[k].special ? this.lastColor : k), refOfSkin);
+    $('restore-color-btn').addEventListener('click', () => {
+      PLAYER.skin = this.lastColor;
+      refresh();
+      onChange();
+    });
 
     row('model-picker', MODEL_OPTIONS, (k) => PLAYER.model === k, (k) => (PLAYER.model = k));
     // 赛程：短途 / 标准(默认) / 马拉松，切换后重新生成赛道与机关分布
@@ -166,10 +180,7 @@ export class UI {
     });
     skinRow('special-picker', SKIN_GROUPS.special);
     skinRow('couple-picker', SKIN_GROUPS.couple);
-    row('finish-picker', FINISHES, (k) => PLAYER.finish === k, (k) => {
-      PLAYER.finish = k;
-      if (SKINS[PLAYER.skin].special) PLAYER.skin = 'classic';
-    });
+    row('finish-picker', FINISHES, (k) => PLAYER.finish === k, (k) => (PLAYER.finish = k));
     skinRow('skin-picker', SKIN_GROUPS.normal);
     row('acc-picker', ACCESSORIES, (k) => PLAYER.accessories.includes(k), (k) => {
       const list = PLAYER.accessories;
@@ -177,7 +188,8 @@ export class UI {
       PLAYER.accessories = list.includes(k)
         ? list.filter((a) => a !== k)
         : [...list.filter((a) => ACCESSORIES[a].slot !== ACCESSORIES[k].slot), k];
-    });
+    }, (k) => `acc:${k}`);
+    row('trail-picker', TRAILS, (k) => PLAYER.trail === k, (k) => (PLAYER.trail = PLAYER.trail === k ? null : k), (k) => `trail:${k}`);
 
     // 分类标签
     const tabs = [...document.querySelectorAll('.tabs button')];
@@ -203,6 +215,19 @@ export class UI {
     input.addEventListener('keydown', (e) => e.code === 'Enter' && input.blur());
   }
 
+  // 未拥有的上锁；右上角标来源(整套皮肤一直标，配色/配饰只在未拥有时标)
+  #decorate(button, ref) {
+    const locked = !owns(ref);
+    button.classList.toggle('locked', locked);
+    let tag = button.querySelector('small');
+    if (!locked && !ref.startsWith('skin:')) {
+      tag?.remove();
+      return;
+    }
+    if (!tag) button.appendChild((tag = document.createElement('small')));
+    tag.textContent = `${locked ? '🔒' : ''}${sourceOf(ref).tag}`;
+  }
+
   // 模式胶囊选中态；经典竞速固定 20 只，数量选择仅大乱斗可用
   syncGameMode() {
     for (const button of this.modeButtons) button.setAttribute('aria-pressed', String(button.dataset.gameMode === GAME.mode));
@@ -225,10 +250,6 @@ export class UI {
     if (this.drawerOpen) requestAnimationFrame(() => this.syncScrollers());
   }
 
-  setDailyOpen(open) {
-    $('daily-modal').hidden = !open;
-  }
-
   setMuted(muted) {
     const btn = $('mute-btn');
     btn.setAttribute('aria-pressed', String(muted));
@@ -243,20 +264,23 @@ export class UI {
     document.body.dataset.mode = mode;
     if (mode !== 'menu') {
       if (this.drawerOpen) this.setDrawerOpen(false);
-      this.setDailyOpen(false);
       this.speed(0);
       this.driftArc(null);
     }
   }
 
   update(race) {
-    race.ranking.slice(0, 4).forEach((duck, i) => {
-      const li = this.rows[i];
+    // 联机时榜首与总人数由服务器下发(本地只有最近的几十只)
+    const leaders = race.leaders ?? race.ranking;
+    this.rows.forEach((li, i) => {
+      const duck = leaders[i];
+      li.hidden = !duck;
+      if (!duck) return;
       li.lastElementChild.textContent = duck.name;
       li.classList.toggle('me', duck.isPlayer);
     });
     const p = race.player;
-    $('total').textContent = race.ducks.length;
+    $('total').textContent = race.total ?? race.ducks.length;
     $('my-rank').textContent = p.finishRank || race.rankOf(p);
     const v = race.view;
     const progress = Math.min(1, Math.max(0, (v.s - RACE.startS) / (RACE.finishS - RACE.startS)));
@@ -450,10 +474,11 @@ export class UI {
     if (text) el.classList.add('pop');
   }
 
-  // board: [{ rank, name, me }]，awards: 文案数组(仅每日赛)
-  showResult(rank, seconds, board = null, awards = []) {
+  // board: [{ rank, name, me }]，awards: 文案数组
+  showResult(rank, seconds, { board = null, awards = [], title = '本局排行', total = RACE.duckCount, online = false } = {}) {
     $('result-rank').textContent = `第 ${rank} 名`;
-    $('result-time').textContent = `用时 ${seconds.toFixed(1)} 秒 · 共 ${RACE.duckCount} 只鸭`;
+    $('result-time').textContent = `用时 ${seconds.toFixed(1)} 秒 · 共 ${total} 只鸭`;
+    $('again-btn').textContent = online ? '返回大厅' : '再来一局';
     const boardEl = $('board');
     boardEl.hidden = !board;
     if (board) {
@@ -468,9 +493,9 @@ export class UI {
         li.append(b, name);
         ol.append(li);
       }
-      const title = document.createElement('h2');
-      title.textContent = '今日全球漂流排行榜';
-      boardEl.replaceChildren(title, ol);
+      const heading = document.createElement('h2');
+      heading.textContent = title;
+      boardEl.replaceChildren(heading, ol);
     }
     const awardEl = $('awards');
     awardEl.hidden = !awards.length;

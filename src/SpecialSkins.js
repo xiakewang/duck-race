@@ -196,8 +196,11 @@ const TRAILS = {
 
 Object.assign(TRAILS, animeTrails(SHAPE), redoTrails(SHAPE), coutureTrails(SHAPE), cinemaTrails(SHAPE), { demon: demonTrail(SHAPE) }, DIY_TRAILS(SHAPE));
 
-// DIY 鸭的拖尾由工坊里的拖尾槽决定
-export const trailKeyOf = (duck) => (duck.skin === 'diy' ? (DIY.trail === 'none' ? null : `diy-${DIY.trail}`) : duck.skin);
+// 装备的拖尾优先；没装备时用皮肤自带尾流(DIY 鸭由工坊里的拖尾槽决定)
+export const trailKeyOf = (duck) => {
+  if (duck.skin === 'diy') return duck.isPlayer && DIY.trail !== 'none' ? `diy-${DIY.trail}` : duck.trail ? `diy-${duck.trail}` : null;
+  return duck.trail ? `diy-${duck.trail}` : duck.skin;
+};
 
 export function emitTrail(particles, duck, key, dt, time) {
   const trail = key && TRAILS[key];

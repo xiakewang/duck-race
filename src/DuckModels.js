@@ -223,6 +223,46 @@ function simplify(geometry, targetTriangles) {
   return out;
 }
 
+/* ---------------------------------------------------------------- 描边壳 */
+
+// 漫画描边用「未切分的闭合整模」而不是挖掉五官后的身体网格：后者在嘴/眼处是开口的，外扩后切口会从五官缝里戳出黑边黑点。
+// outlineW 是逐顶点描边权重：嘴、眼、泪滴处为 0(这些小部件不描边)，向外平滑过渡到 1；法线再做几次邻域平均，凹沟处不会翻出毛刺
+function outlineGeometry(geometry, config, targetTriangles) {
+  const out = targetTriangles ? simplify(geometry, targetTriangles) : geometry.clone();
+  const toModel = (poly) => poly.map(config.frame.point);
+  const face = regionSdf([config.beak, ...config.eyes, ...(config.tears ?? [])].map(toModel));
+  const position = out.attributes.position;
+  const index = out.index.array;
+  let normal = Float32Array.from(out.attributes.normal.array);
+  for (let pass = 0; pass < 4; pass++) {
+    const next = Float32Array.from(normal);
+    for (let t = 0; t < index.length; t += 3) {
+      for (let e = 0; e < 3; e++) {
+        const a = index[t + e] * 3;
+        const b = index[t + ((e + 1) % 3)] * 3;
+        for (let k = 0; k < 3; k++) {
+          next[a + k] += normal[b + k] * 0.5;
+          next[b + k] += normal[a + k] * 0.5;
+        }
+      }
+    }
+    for (let i = 0; i < next.length; i += 3) {
+      const len = Math.hypot(next[i], next[i + 1], next[i + 2]) || 1;
+      next[i] /= len;
+      next[i + 1] /= len;
+      next[i + 2] /= len;
+    }
+    normal = next;
+  }
+  const weight = new Float32Array(position.count);
+  for (let i = 0; i < position.count; i++) {
+    weight[i] = THREE.MathUtils.smoothstep(face(position.getX(i), position.getY(i), position.getZ(i)), 0.012, 0.075);
+  }
+  out.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
+  out.setAttribute('outlineW', new THREE.BufferAttribute(weight, 1));
+  return out;
+}
+
 /* ---------------------------------------------------------------- 几何小工具 */
 
 // 统一属性(position/normal/color)，便于合并成单次绘制
@@ -442,6 +482,8 @@ function build(geometry, config) {
   const budget = { body: 3600, beak: 700, eye: 240, tear: 260 };
   const lite = {};
   for (const [key, part] of Object.entries(full)) lite[key] = simplify(part, budget[key]);
+  full.outline = outlineGeometry(geometry, config);
+  lite.outline = outlineGeometry(geometry, config, 4200);
 
   full.pupil = eyeDetails(probe, config, eyes, 24);
   lite.pupil = eyeDetails(probe, config, eyes, 9);

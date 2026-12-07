@@ -95,7 +95,7 @@
     </section>
 
     <button id="stamps" class="panel race-only" type="button">
-      <span class="stamp-title">7色集邮 <span id="stamp-count"></span></span>
+      <span class="stamp-title">配色收集 <span id="stamp-count"></span></span>
       <span id="stamp-dots"></span>
     </button>
 
@@ -188,22 +188,14 @@
       </div>
     </header>
 
-    <!-- 2. 右上角：每日全球大漂流倒计时胶囊入口 -->
-    <div id="lobby-tr" class="menu-only">
-      <button id="daily-pill" type="button" aria-haspopup="dialog" aria-controls="daily-modal">
-        <span class="pill-dot" aria-hidden="true"></span>
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <circle cx="12" cy="12" r="9" />
-          <ellipse cx="12" cy="12" rx="4" ry="9" />
-          <line x1="3" y1="12" x2="21" y2="12" />
-        </svg>
-        <span class="pill-main">
-          <span class="pill-title">每日全球大漂流</span>
-          <span id="daily-pill-timer">--:--:--</span>
-        </span>
-        <span id="daily-pill-badge" hidden>已报名</span>
-      </button>
-    </div>
+    <!-- 2. 右上角：账号 / 图鉴 / 任务签到 / 玩法说明 -->
+    <nav id="lobby-tr" class="menu-only" aria-label="大厅功能">
+      <button type="button" class="glass-btn chip-btn" data-open="help"><b>?</b> 玩法说明</button>
+      <button type="button" class="glass-btn chip-btn" data-open="tasks">🎁 任务·签到<i id="task-dot" hidden></i></button>
+      <button type="button" class="glass-btn chip-btn" data-open="collection">📖 图鉴</button>
+      <button type="button" class="glass-btn chip-btn" data-open="account">👤 <span id="account-label">游客</span></button>
+      <p id="champion-chip" hidden></p>
+    </nav>
 
     <!-- 3. 鸭子正下方：可直接编辑的昵称输入框 + 随机昵称骰子 -->
     <div id="lobby-name-bar" class="menu-only" aria-label="玩家昵称">
@@ -244,6 +236,10 @@
           </svg>
           <span>换装 / DIY工坊</span>
         </button>
+        <button id="start-btn" class="glass-btn sub-btn" type="button">🏁 <span>单机练习</span></button>
+      </div>
+      <div class="lobby-sub-actions">
+        <button id="private-btn" class="glass-btn sub-btn" type="button">👫 <span>好友私密房</span></button>
         <button id="nature-start-btn" class="glass-btn sub-btn" type="button">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M2 12s3.8-7 10-7 10 7 10 7-3.8 7-10 7-10-7-10-7Z" />
@@ -252,12 +248,7 @@
           <span>纯自然观赛</span>
         </button>
       </div>
-      <button id="start-btn" class="primary lobby-start" type="button">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-          <polygon points="6 4 20 12 6 20 6 4" />
-        </svg>
-        <span>开始漂流</span>
-      </button>
+      <button id="global-btn" class="primary lobby-start" type="button">🌍 <span>每日全球大漂流</span></button>
     </div>
 
     <!-- 右侧滑出换装/DIY工坊半透明抽屉（默认完全收起） -->
@@ -296,20 +287,20 @@
           </div>
           <div class="tab-panel" data-panel="normal">
             <div class="picker" id="finish-row"><b>质感</b><div id="finish-picker"></div></div>
-            <div class="picker"><b>配色</b><div id="skin-picker"></div></div>
+            <div class="picker" id="color-row"><b>配色</b><div id="skin-picker"></div></div>
+            <div id="special-note" hidden>
+              <p class="note">「<span id="special-note-name"></span>」是整套限定皮肤，颜色和质感由皮肤决定。</p>
+              <button id="restore-color-btn" class="mini-btn" type="button">换回基础配色</button>
+            </div>
           </div>
           <div class="tab-panel" data-panel="diy" id="diy-panel"></div>
           <div class="tab-panel" data-panel="acc">
             <div class="picker"><b>配饰</b><div id="acc-picker"></div></div>
+            <div class="picker"><b>拖尾</b><div id="trail-picker"></div></div>
             <p class="note">同一部位只能戴一件，再点一次摘下</p>
           </div>
         </div>
 
-        <details id="names-box">
-          <summary>批量起名(5~80 个，换行或逗号分隔)</summary>
-          <textarea id="names-input" rows="3" spellcheck="false" placeholder="例：小明, 小红&#10;阿花&#10;老王 …"></textarea>
-          <p id="names-hint" class="note"></p>
-        </details>
       </div>
 
       <div class="drawer-foot">
@@ -318,29 +309,20 @@
       </div>
     </aside>
 
-    <!-- 每日全球大漂流弹窗（点击右上角胶囊才弹出） -->
-    <div id="daily-modal" class="menu-only" role="dialog" aria-modal="true" aria-labelledby="daily-modal-title" hidden>
-      <div id="daily-backdrop"></div>
-      <div class="daily-dialog">
-        <button id="daily-close" type="button" aria-label="关闭弹窗">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
-            <line x1="18" y1="6" x2="6" y2="18" />
-            <line x1="6" y1="6" x2="18" y2="18" />
-          </svg>
-        </button>
-        <section id="daily-card" aria-label="每日全球大漂流">
-          <div class="daily-head"><strong id="daily-modal-title">🌍 每日全球大漂流</strong><span id="daily-date"></span></div>
-          <p id="daily-time"></p>
-          <p id="daily-count"></p>
-          <div class="daily-actions">
-            <button id="daily-join" type="button">报名参战</button>
-            <button id="daily-go" type="button" class="go">观看今日赛况与领奖</button>
-          </div>
-          <button id="daily-sim" type="button" class="sim">立即模拟今日开赛(测试)</button>
-          <p id="daily-note"></p>
-        </section>
+    <!-- 通用弹窗(任务/图鉴/商店/账号/说明…，内容由 Meta.js 生成) -->
+    <div id="modal" class="menu-only" role="dialog" aria-modal="true" aria-labelledby="modal-title" hidden>
+      <div id="modal-backdrop"></div>
+      <div class="modal-dialog">
+        <header>
+          <strong id="modal-title"></strong>
+          <button id="modal-close" type="button" aria-label="关闭">✕</button>
+        </header>
+        <div id="modal-body"></div>
       </div>
     </div>
+
+    <!-- 联机热身水域 / 好友房 -->
+    <section id="room-panel" class="panel" aria-live="polite" hidden></section>
 
     <!-- 比赛结束结算面板 -->
     <section id="result" class="panel" hidden>

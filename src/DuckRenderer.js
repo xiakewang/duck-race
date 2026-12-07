@@ -182,7 +182,7 @@ export class DuckRenderer {
       };
       const batch = { body: {}, accessories: {} };
       for (const kind of LITE_KINDS) batch.body[kind] = add(geometry.body, factory.liteBodies[kind], true);
-      batch.outline = add(geometry.body, factory.outlineMaterial);
+      batch.outline = add(geometry.outline, factory.outlineMaterial);
       batch.beak = add(geometry.beak, factory.beakMaterial);
       batch.eye = add(geometry.eye, factory.eyeMaterial(model));
       batch.pupil = add(geometry.pupil, factory.pupilMaterial);
@@ -350,9 +350,9 @@ export class DuckRenderer {
     this.frustum.setFromProjectionMatrix(this.projection);
 
     this.visible.length = 0;
+    // 先全部藏起：联机时鸭子会离开近景列表，它的昵称牌不能留在原地
+    for (const label of this.labels) if (label) label.visible = false;
     for (const duck of ducks) {
-      const shown = this.labels[duck.id];
-      if (shown) shown.visible = false;
       if (menuFocus && !duck.isPlayer) {
         const dx = duck.position.x - menuFocus.x;
         const dz = duck.position.z - menuFocus.z;
@@ -424,7 +424,7 @@ export class DuckRenderer {
         push(batch.pupil);
         if (batch.tear) push(batch.tear);
         if (batch.lid) push(batch.lid, factory.lidColors[duck.skin]);
-        if (duck.finish === 'toon') push(batch.outline);
+        if (duck.finish === 'toon' && duck.skin !== 'porcelain') push(batch.outline);
         for (const key of duck.accessories) {
           const mesh = batch.accessories[key];
           const { anim } = ACCESSORIES[key];

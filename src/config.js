@@ -15,7 +15,6 @@ export const FINISHES = {
   aurora: { label: '镭射极光' },
   matte: { label: '奶油哑光' },
   toon: { label: '二次元漫画' },
-  porcelain: { label: '青花瓷釉' },
   plush: { label: '毛绒公仔' },
   mercury: { label: '液态水银' }
 };
@@ -164,6 +163,11 @@ export const SKINS = {
     hides: ['head', 'above'], lid: { color: '#4a5058' }, beakMaterial: { color: '#101114', metalness: 0.3, roughness: 0.55 }
   }),
 
+  // 固定釉面纹样(材质见 DuckFactory 的 porcelain 分支)
+  porcelain: special('青花瓷釉', '#e8eef8', 'radial-gradient(circle at 30% 30%,#ffffff 0 30%,#2456b8 38% 52%,#f4f7ff 60% 74%,#16357a 82%)', {
+    lid: { color: '#c3d0ee' }
+  }),
+
   // ---- 情侣 CP：partner 指向搭子皮肤 ----
   demon: special('暗夜恶魔', '#4a1020', 'linear-gradient(135deg,#0b0508 45%,#c79a3b 50%,#a50d24 56%)', {
     couple: 'angel', hides: ['head', 'above'], lid: { color: '#3a0a14' },
@@ -292,7 +296,9 @@ export const ACCESSORIES = {
   fish: { label: '头顶咸鱼', slot: 'head' },
   headphones: { label: '电竞耳机', slot: 'head' },
   sprout: { label: '发芽小草', slot: 'head', anim: 'sway' },
-  chef: { label: '大厨高帽', slot: 'head' }
+  chef: { label: '大厨高帽', slot: 'head' },
+  // 每日全球大漂流冠军专属(见 catalog.js 的 EXCLUSIVE)
+  globalCrown: { label: '全球漂流皇冠', slot: 'head' }
 };
 
 // 造型/表情(键名与 DuckModels.MODELS 一致)
@@ -310,6 +316,7 @@ export const PLAYER = {
   skin: 'classic',
   finish: 'jelly',
   accessories: [],
+  trail: null,
   batchNames: [],
   nature: false
 };
@@ -319,7 +326,7 @@ export const AI_SKIN_WEIGHTS = {
   classic: 0.2, strawberry: 0.1, seasalt: 0.1, gold: 0.05, stealth: 0.05,
   mint: 0.1, taro: 0.1, peach: 0.1, lava: 0.07, glacier: 0.06, neon: 0.07
 };
-export const AI_FINISH_WEIGHTS = { vinyl: 0.32, jelly: 0.24, matte: 0.14, aurora: 0.08, toon: 0.08, porcelain: 0.05, plush: 0.06, mercury: 0.03 };
+export const AI_FINISH_WEIGHTS = { vinyl: 0.32, jelly: 0.24, matte: 0.14, aurora: 0.08, toon: 0.08, plush: 0.06, mercury: 0.03 };
 export const AI_ACCESSORY_CHANCE = {
   cowboyHat: 0.04, crown: 0.04, leaf: 0.05, horns: 0.04, halo: 0.05,
   sunglasses: 0.05, pixelShades: 0.06, chain: 0.1, swimRing: 0.07,
@@ -355,12 +362,11 @@ export const COURSES = {
   // 超长自然漂流：河道按需分段生成/回收，往返折叠式赛道把坐标限制在 ±5 km 内
   ultra50: { label: '50 km 超长', length: 50000, ultra: true },
   ultra100: { label: '100 km 超长', length: 100000, ultra: true },
-  // 每日全服赛专用赛道：3200 m，漩涡/触手/道具箱更密(不出现在赛程胶囊里)
-  daily: { label: '每日全服', length: 3200, dense: true, hidden: true, paceScale: 1.1 }
+  // 下面两个不出现在赛程胶囊里，长度由纯自然观赛配置 / 联机房间现填
+  custom: { label: '自定义', length: 3000, hidden: true },
+  online: { label: '联机', length: 4800, startS: 80, online: true, hidden: true }
 };
 
-// 每日全球大漂流：开闸时刻(UTC，预留多场制数组)；赛道固定 daily
-export const DAILY = { times: ['13:00'], course: 'daily', rosterSize: 80, namePool: 12 };
 // 赛道分段(占全程比例)：起跑宽阔段 → 连续 S 弯漂移段 → 深渊激流段 → 冲刺直道
 export const SEGMENTS = [0, 0.2, 0.55, 0.85, 1];
 export const COURSE = { key: 'standard', ultra: false };
@@ -387,7 +393,7 @@ export function setCourse(key, count = RACE.duckCount) {
   const L = course.length;
   // 起跑格：8 列 × 1.4 m 一排，鸭子多时起跑线要往后挪，给出发区留够长度
   RACE.duckCount = count;
-  RACE.startS = Math.max(30, Math.ceil(count / 8) * 1.4 + 14);
+  RACE.startS = course.startS ?? Math.max(30, Math.ceil(count / 8) * 1.4 + 14);
   const at = (k) => RACE.startS + L * k;
   RACE.finishS = RACE.startS + L;
   RACE.totalLength = RACE.finishS + 87;
@@ -396,9 +402,9 @@ export function setCourse(key, count = RACE.duckCount) {
   RACE.patrols = Array.from({ length: patrolCount }, (_, i) => at(0.5 + (0.32 * (i + 0.5)) / patrolCount));
   RACE.whirlpools = Math.round(L / 60);
   RACE.rapids = Math.round(L / 52);
-  RACE.density = course.dense ? 1.35 : 1;
-  RACE.paceScale = course.paceScale ?? 1;
-  RACE.boxSpacing = course.dense ? 70 : 90;
+  RACE.density = 1;
+  RACE.paceScale = 1;
+  RACE.boxSpacing = 90;
   if (course.ultra) {
     // 超长赛程：机关按“每 N 米一个”铺满全程(绝对位置)，视图池只渲染镜头附近的几个
     RACE.patrols = [];
@@ -413,10 +419,17 @@ export function setCourse(key, count = RACE.duckCount) {
   MONSTER.lairEvery = 0;
   GEYSER.every = 0;
   // 巢穴铺满起跑段之后到冲刺段之前，平均每 ~200 m 一个(dense 赛程更密)
-  const thin = isClassic() && !course.dense ? CLASSIC.monsterSpacing : 1; // 经典竞速：水怪频率约减半(每日全服赛不变)
-  const lairs = Math.max(3, Math.round((L * 0.78) / (MONSTER.density * (course.dense ? 0.9 : 1) * thin)));
+  const thin = isClassic() ? CLASSIC.monsterSpacing : 1; // 经典竞速：水怪频率约减半
+  const lairs = Math.max(3, Math.round((L * 0.78) / (MONSTER.density * thin)));
   MONSTER.lairs = Array.from({ length: lairs }, (_, i) => 0.1 + (0.76 * (i + 0.5)) / lairs);
   GEYSER.count = [Math.max(3, Math.round(L / 480)), Math.min(GEYSER.max, Math.max(4, Math.round(L / 400)))];
+  if (course.online) {
+    // 联机赛的机关由服务器按距离确定(见 net/sim.js)，本地的随机机关全部关掉
+    RACE.patrols = [];
+    RACE.whirlpools = RACE.rapids = 0;
+    MONSTER.lairs = [];
+    GEYSER.count = [0, 0];
+  }
   return course;
 }
 setCourse('standard', isClassic() ? CLASSIC.duckCount : CLASSIC.brawlCount);
@@ -435,6 +448,6 @@ export function applyUrlOverrides() {
   if (Object.hasOwn(SKINS, q.get('skin') ?? '')) PLAYER.skin = q.get('skin');
   if (q.has('acc')) PLAYER.accessories = q.get('acc').split(',').filter((a) => Object.hasOwn(ACCESSORIES, a));
   if (q.get('mode') === 'brawl' || q.get('mode') === 'classic') GAME.mode = q.get('mode');
-  if (Object.hasOwn(COURSES, q.get('course') ?? '')) setCourse(q.get('course'), isClassic() ? CLASSIC.duckCount : CLASSIC.brawlCount);
+  if (Object.hasOwn(COURSES, q.get('course') ?? '') && !COURSES[q.get('course')].hidden) setCourse(q.get('course'), isClassic() ? CLASSIC.duckCount : CLASSIC.brawlCount);
   if (q.get('sign')) SIGN.text = q.get('sign').slice(0, 24);
 }

@@ -37,7 +37,7 @@ npm run preview  # 预览打包结果
 | `MODEL_OPTIONS` / `FINISHES` / `SKINS` / `ACCESSORIES` | 造型、质感、配色、配饰字典 |
 | `PLAYER` | 玩家默认昵称与外观(昵称也可在选装界面改，存在浏览器本地) |
 | `ITEMS` / `DRIFT` / `COUPLE` | 道具强度、漂移蓄力与小喷、CP 范围与加速 |
-| `COURSES` / `setCourse()` | 赛程：短途 1200 m / 标准 2200 m(默认，约 60~75 秒) / 马拉松 3600 m；选装界面「赛程」胶囊切换，也可用 `?course=short|standard|marathon`。巡逻漩涡、水怪、水柱按赛程长度自动摊开 |
+| `COURSES` / `setCourse()` | 赛程：短途 1200 m / 标准 3000 m(默认) / 马拉松 6000 m；选装界面「赛程」胶囊切换，也可用 `?course=short|standard|marathon`。巡逻漩涡、水怪、水柱按赛程长度自动摊开 |
 | `RACE` | 鸭子数量(60~100)、流速、吃水深度、道具箱间距、冲刺提示距离与冲刺段收窄比例 |
 | `HANDLING` | 急弯转向削弱、离心力、护栏火花与减速 |
 | `SKILLS` / `SPIN` | 技能冷却与强度、打转时长 |
@@ -45,14 +45,14 @@ npm run preview  # 预览打包结果
 | `SWAP` | 换位目标名次范围、光束时长、保护时间、冷却、抽中权重 |
 | `MONSTER` / `GEYSER` | 水怪位置、抓取范围、甩飞距离、冷却；水柱数量、周期、高度 |
 
-URL 参数：`?model=cry&skin=lava&finish=aurora&acc=crown,chain&sign=HELLO`
+URL 参数：`?model=cry&skin=lava&finish=aurora&acc=crown,chain&sign=HELLO`(`skin` / `acc` 预览未拥有外观只在开发环境生效)；`?room=房间码`、`?join=global`、`?invite=邀请码` 用于分享链接。
 
 特别皮肤键名：`galaxy` `mecha` `magma` `ghost` `koi` `strawhat` `ninja` `golden` `swordsman` `eva`；情侣：`demon` `angel` `berry` `soda`。
 高定盲盒款：`blackgold` `dunhuang` `vangogh` `mermaid` `ukiyo` `inkwash` `stained` `disco` `astronaut` `amber`。
 影视风格款：`monkey` `talisman` `ironduck` `wizard` `knight` `matrix` `captain` `kaiju`。
 限定皮肤可在 `SKINS` 里用 `beakMaterial` 指定专属鸭嘴材质(不填为默认亮橘)。
 
-质感键名：`jelly` `vinyl` `aurora` `matte` `toon` `porcelain` `plush` `mercury`。
+质感键名：`jelly` `vinyl` `aurora` `matte` `toon` `plush` `mercury`(青花瓷已改为限定皮肤 `porcelain`)。
 新配饰键名：`propeller` `goggles` `fish` `headphones` `sprout` `chef`。
 皮肤自带帽子等部件时，`SKINS[key].hides` 里列出的部位配饰会隐藏。
 
@@ -93,17 +93,87 @@ src/
   CameraRig.js     跟随相机、冲刺广角、震屏
   Spring.js        Q 弹弹簧
   UI.js / Scroller.js / style.css
+  Meta.js          任务签到、图鉴、商店、账号、说明、观赛配置、房间面板
+  catalog.js       资产分配总表(前后端共用)
+  profile.js       本地档案：签到、任务、成就、焕新券
+  net/             接口、联机会话、远景鸭群、与服务器共用的物理和协议
+worker/            Cloudflare Worker：Hub(账号/卡密/房间码) + RaceRoom(权威模拟)
   names.js         人机昵称
 ```
 
 `duck-ref.html` 仅作技术参考，游戏不依赖它。
 
-## DIY 工坊 / 纯自然漂流 / 每日全球大漂流
+## 大厅与模式
 
-- **🎨 DIY 工坊**：表情(4 套白模)、体型比例(整体缩放预设)、头饰/眼部/背饰/拖尾四槽、主色、鸭嘴材质、质感、印花、胸口照片；可存档为“我的专属鸭”，复制/导入分享码(`DUCK1:`)。
-- **纯自然漂流**：菜单勾选后全员自动漂流/放技能，可切换观赛镜头与 2x 倍速；批量起名支持 5~80 个。
-- **每日全球大漂流**：每天 13:00 UTC(配置 `DAILY.times`)，3200 m 赛道；种子取自 UTC 日期，模拟固定步长，所有人看到同一结果。完赛发放永久奖励(冠军王冠/锦鲤流光/漂流先锋)，需先报名。
-- 云端报名池(可选)：设置 `VITE_SUPABASE_URL`、`VITE_SUPABASE_ANON_KEY`(`VITE_SUPABASE_TABLE` 默认 `daily_entries`，列 `id, date_key, name, payload`)；未配置则降级为本地模拟池。
+- **每日全球大漂流**：联机真人赛，4800 m，无人机。1 人时等待；第 2 人进房起 15 秒倒计时，每进一人 +2 秒(总计最多 30 秒)，满 50 人锁定最后 5 秒。
+- **好友私密房**：6 位房间码(24 小时有效)，房主设距离与人数上限(2~100)后手动发车。
+- **纯自然观赛**：单机，2~500 只、500~10000 m、可批量导入名单；全员同一套随机规则，不计任务。
+- **单机练习**：原有的经典竞速 / 百鸭大乱斗。
+- **挂机自由漂流**：联机赛中 10 秒无操作或断线，鸭子只随水流前进(头顶 💤)，一操作即恢复。
+
+## 收集与奖励(完整清单见 `src/catalog.js` 顶部注释)
+
+- 付费自选池 20 款：只能用卡密换的「限定皮肤自选券」解锁。3 款包 ¥2.99 = 3 券；豪华包 ¥4.99 = 6 券；CP 包 ¥1.99 直解恶魔 + 天使。
+- 免费渠道：7 日签到、每日任务、永久成就、集色礼盒；邀请 3 人解锁青花瓷釉；邀请 2 人或 DIY 卡密解锁 DIY 出战。
+- 抽到已拥有或奖池抽空时折算「潮流焕新券」，可在图鉴里兑换任意免费颜色/配饰/皮肤。
+- 大漂流(完赛或完赛率 ≥ 80%)：参与得 1 个新配色；前 10 名或前 1% 得巅峰冲浪者拖尾 + 随机配饰；冠军得 1 张自选券 + 全球漂流皇冠 + 鎏金拖尾。冠军与前列奖励每账号每天(UTC)各限一次。
+- 免费进度存浏览器本地(注册后同步到账号)；券、付费皮肤、邀请数、大漂流专属以服务器为准。
+
+## 联机后端(`worker/`，Cloudflare Workers + Durable Objects)
+
+### 本地联调
+
+```bash
+# 终端 1：后端(http://127.0.0.1:8787)
+cd worker
+npm install
+echo "ADMIN_KEY=dev-admin-key" > .dev.vars    # 只用于本地，已在 .gitignore
+npm run dev
+
+# 终端 2：前端(/api 与 /ws 由 vite 代理到 8787)
+npm run dev
+```
+
+开两个浏览器窗口(其中一个用无痕模式，否则是同一个玩家)即可联调。生成本地卡密：
+
+```bash
+curl -X POST http://127.0.0.1:8787/api/admin/codes -H "Authorization: Bearer dev-admin-key" -d '{"type":"pack3","count":5}'
+```
+
+`type` 可选 `pack3` / `pack6` / `cp` / `diy`，单次最多 100 个，每个只能用一次。
+
+### 部署
+
+```bash
+cd worker
+npx wrangler login                      # 浏览器授权你的 Cloudflare 账号
+npx wrangler secret put ADMIN_KEY       # 输入一串足够长的随机字符串(发卡密用，别泄露)
+```
+
+方式 A，前后端同一个 Worker(最省事)：
+
+```bash
+npm run deploy:full                     # 先打包前端，再连同 dist/ 一起发布
+```
+
+方式 B，前端继续放现有静态托管，只发后端：
+
+```bash
+npm run deploy                          # 发布到自定义域名 ws.duckdrift.fun(见 wrangler.toml)
+cd ..
+npm run build                           # 正式包默认连 wss://ws.duckdrift.fun
+# 换后端地址：VITE_API_URL=wss://其他域名 npm run build
+# PowerShell: $env:VITE_API_URL="wss://其他域名"; npm run build
+```
+
+- 自定义域名只解决 `*.workers.dev` 被屏蔽的问题；流量仍走 Cloudflare 境外节点，大陆各运营商的延迟和稳定性需实测。
+- 查看线上日志：`npx wrangler tail`。
+- 后端不可达时游戏进入离线模式，单机玩法照常。
+
+### 容量与限制
+
+- 一场大漂流跑在单个 Durable Object 里(单线程)。每人只收最近 60 名对手的状态，远处只收轻量坐标(最多抽样 4000 只)，人数越多下发频率越低。本地实测到几百个模拟客户端；**万人同场未经验证，单个 DO 大概率扛不住**，需要按赛场分片或改架构。
+- 账号只有昵称 + 密码，无找回；同一个人开多个浏览器可以刷邀请和冠军奖励，只做了按 IP 限流。要正式收费请加验证码或实名渠道。
 
 ## 超长赛程 / 吃瓜导播 / 导演控制台
 

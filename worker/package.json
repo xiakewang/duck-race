@@ -1,0 +1,13 @@
+{
+  "name": "duckdrift-worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --port 8787",
+    "deploy": "wrangler deploy",
+    "deploy:full": "npm --prefix .. run build && wrangler deploy --assets ../dist"
+  },
+  "devDependencies": {
+    "wrangler": "^4.171.1"
+  }
+}

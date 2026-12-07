@@ -1,12 +1,16 @@
 import { gfx } from './gfx.js';
 import * as THREE from 'three';
 import './style.css';
-import { PLAYER, SKILLS, ITEMS, MONSTER, RACE, COURSE, COURSES, DAILY, GAME, CLASSIC, isClassic, setCourse, applyUrlOverrides } from './config.js';
-import { seedRandom } from './rng.js';
+import { PLAYER, SKINS, ACCESSORIES, FINISHES, MODEL_OPTIONS, SKILLS, ITEMS, MONSTER, RACE, COURSE, COURSES, GAME, CLASSIC, isClassic, setCourse, applyUrlOverrides } from './config.js';
 import { Extras } from './UiExtras.js';
+import { Meta } from './Meta.js';
+import { TRAILS, refOfSkin, parseRef, sourceOf } from './catalog.js';
+import { state, owns, canUseDiy, save, track as trackStat } from './profile.js';
+import { DIY } from './Diy.js';
+import { net, connect, api, refreshSession } from './net/api.js';
+import { Online, onlineLayout } from './net/Online.js';
+import { FarSwarm } from './net/FarSwarm.js';
 import { TouchControls } from './Controls.js';
-import { dailyStatus, register, loadEntries, awardFor, cloudEnabled } from './Daily.js';
-import { REWARDS } from './Diy.js';
 import { setBgmLevel, isBgmMuted, toggleBgm } from './bgm.js';
 import { sadTrombone, ding, isMuted, toggleMute, clickSfx } from './sfx.js';
 import { QUIPS, randomNick } from './names.js';
@@ -29,7 +33,27 @@ async function boot() {
   } catch {
     // 隐私模式下没有本地存储，用默认昵称
   }
+
+  // 还原上次的穿搭；没拥有的(含正式版里的 ?skin 参数)一律换掉
+  function enforceOwned() {
+    const skinOk = PLAYER.skin === 'diy' ? canUseDiy() : owns(refOfSkin(PLAYER.skin));
+    const before = `${PLAYER.skin}|${PLAYER.accessories}|${PLAYER.trail}`;
+    if (!skinOk) PLAYER.skin = 'classic';
+    PLAYER.accessories = PLAYER.accessories.filter((a) => owns(`acc:${a}`));
+    if (PLAYER.trail && !owns(`trail:${PLAYER.trail}`)) PLAYER.trail = null;
+    return before !== `${PLAYER.skin}|${PLAYER.accessories}|${PLAYER.trail}`;
+  }
+  const saved = state.look;
+  if (saved) {
+    if (Object.hasOwn(SKINS, saved.skin)) PLAYER.skin = saved.skin;
+    if (Object.hasOwn(MODEL_OPTIONS, saved.model)) PLAYER.model = saved.model;
+    if (Object.hasOwn(FINISHES, saved.finish)) PLAYER.finish = saved.finish;
+    PLAYER.accessories = (saved.accessories ?? []).filter((a) => Object.hasOwn(ACCESSORIES, a));
+    PLAYER.trail = Object.hasOwn(TRAILS, saved.trail ?? '') ? saved.trail : null;
+  }
+  enforceOwned();
   applyUrlOverrides();
+  if (!import.meta.env.DEV) enforceOwned(); // 开发环境保留 ?skin / ?acc 预览
 
   // 先把 4 个鸭子模型预加载、归一化、分区完，再搭场景
   // 加载页进度：模型下载占 5%~70%，场景搭建占 70%~100%(见 index.html 里的 __setLoad)
@@ -89,6 +113,7 @@ async function boot() {
   const ducks = new DuckRenderer(scene, factory, river.time);
   const effects = new Effects(scene, track);
   const rig = new CameraRig(track, river.arches);
+  const swarm = new FarSwarm(scene, track);
 
   let mode = 'menu'; // menu → countdown → race → finished
   let countdown = 0;
@@ -96,11 +121,12 @@ async function boot() {
   let speed = 1; // 观赛倍速(仅自动场)
   let spectate = 'director'; // director(吃瓜导播) | mine | first | pick
   let cut = null; // 高光特写：{ duck, until }
-  let savedCount = null; // 进入每日赛前的鸭子数量
   let simStepsWindow = { steps: 0, since: performance.now(), rate: 1 }; // 实际快进倍率统计
   let finishWait = 0; // 自动场里玩家冲线后等几秒再弹结算
-  let savedCourse = null; // 进入每日赛前的赛程，退出时还原
-  const auto = () => race.nature || Boolean(race.daily);
+  let saved0 = null; // 进入自定义观赛/联机前的赛程，退出时还原
+  let raceHit = false; // 本局是否被墨汁/触手坑过
+  let startAt = 0; // 联机赛的发车时刻(performance.now)
+  const auto = () => race.nature;
 
   /* ---------------- 漂移输入：Shift 或屏幕漂移键；方向来自方向键或滑动 ---------------- */
 
@@ -142,10 +168,40 @@ async function boot() {
     document.documentElement.style.setProperty('--drawer-shift', `${shift}px`);
   }
 
+  // 出战前：没解锁 DIY 出战权的专属鸭换回原配色
+  function readyLook() {
+    if (PLAYER.skin === 'diy' && !canUseDiy()) {
+      PLAYER.skin = ui.lastColor;
+      applyLook();
+      ui.refreshMenu();
+      ui.toast('DIY 专属鸭出战需先解锁，本局换回基础配色');
+    }
+  }
+
+  function applyLook() {
+    const { player } = race;
+    player.model = PLAYER.model;
+    player.skin = PLAYER.skin;
+    player.finish = PLAYER.finish;
+    player.accessories = [...PLAYER.accessories];
+    player.trail = PLAYER.trail;
+    player.spring.trigger(2.8);
+    race.setupPartner();
+    if (race.ducks[1]) ducks.relabel(race.ducks[1]);
+    effects.reset();
+    // 试穿中的 DIY 鸭不写进存档
+    if (PLAYER.skin !== 'diy' || canUseDiy()) {
+      state.look = { model: PLAYER.model, skin: PLAYER.skin, finish: PLAYER.finish, accessories: [...PLAYER.accessories], trail: PLAYER.trail };
+      save();
+    }
+  }
+
   const ui = new UI({
+    onLocked: (ref) => meta.open(parseRef(ref).kind === 'color' ? 'collection' : sourceGo(ref), ref),
     onStart() {
       if (mode !== 'menu') return;
       document.activeElement?.blur();
+      readyLook();
       // 超长赛程只能自然漂流(几十分钟~一个多小时，没法手动玩)
       if (COURSE.ultra) {
         startNature();
@@ -157,32 +213,34 @@ async function boot() {
         extras.setNature(false);
         rebuildRace();
       }
+      raceHit = false;
       requestLandscapeFullscreen();
       // iOS 的体感授权必须在点击手势里发起
       if (touchOn && controls.mode === 'gyro' && !controls.listening) controls.enableGyro();
       beginCountdown();
     },
-    onNatureStart() {
-      startNature();
-    },
     onCount(n) {
       if (mode === 'menu' && !isClassic()) applyCourse(COURSE.key, n);
     },
     onGameMode(key) {
-      if (mode !== 'menu' || race.daily) return;
+      if (mode !== 'menu') return;
       GAME.mode = key;
       applyCourse(COURSE.key, key === 'classic' ? CLASSIC.duckCount : CLASSIC.brawlCount);
     },
     onRestart() {
+      if (session) {
+        leaveOnline();
+        return;
+      }
       ui.clearInk();
       resetFeed();
       resetCameraState();
-      const wasDaily = Boolean(race.daily);
-      if (wasDaily) leaveDaily();
       PLAYER.nature = false;
+      PLAYER.batchNames = [];
       race.nature = false;
+      const restore = restoreCourse();
       race.reset();
-      if (wasDaily) river.rebuild();
+      if (restore) river.rebuild();
       else river.buildZones();
       race.setupPartner();
       ducks.relabel(race.ducks[1]);
@@ -196,7 +254,6 @@ async function boot() {
       ui.countdown('');
       rig.resetOrbit();
       ui.setDrawerOpen(false);
-      ui.setDailyOpen(false);
       mode = 'menu';
       ui.setMode(mode);
       syncDrawerOffset();
@@ -218,17 +275,7 @@ async function boot() {
       touchDrift.swipe = swipe;
       updateDrift();
     },
-    onLookChange() {
-      const { player } = race;
-      player.model = PLAYER.model;
-      player.skin = PLAYER.skin;
-      player.finish = PLAYER.finish;
-      player.accessories = [...PLAYER.accessories];
-      player.spring.trigger(2.8);
-      race.setupPartner();
-      ducks.relabel(race.ducks[1]);
-      effects.reset();
-    },
+    onLookChange: applyLook,
     onCourse(key) {
       // 超长赛程：自动切到自然漂流模式
       if (COURSES[key]?.ultra && !race.nature) {
@@ -266,6 +313,7 @@ async function boot() {
     onDrawerToggle(open) {
       syncDrawerOffset();
       if (open) clickSfx();
+      else if (mode === 'menu') readyLook();
     },
     onMuteToggle() {
       const m = toggleMute();
@@ -536,12 +584,16 @@ async function boot() {
     extras?.resetSpectate();
   }
 
-  function leaveDaily() {
-    race.daily = null;
-    if (savedCourse) setCourse(savedCourse, savedCount ?? RACE.duckCount);
-    savedCourse = null;
-    savedCount = null;
+  // 自定义观赛 / 联机会临时换赛程，退出时还原
+  function stashCourse() {
+    saved0 ??= { key: COURSE.key, count: RACE.duckCount };
+  }
+  function restoreCourse() {
+    if (!saved0) return false;
+    setCourse(saved0.key, saved0.count);
+    saved0 = null;
     track.rebuild();
+    return true;
   }
 
   // 换赛程/鸭子数量：重建中心线 → 重新生成机关/道具箱 → 重置河道分段与鸭群
@@ -561,6 +613,260 @@ async function boot() {
     ducks.relabel(race.ducks[1]);
   }
 
+  // 纯自然观赛的自定义配置：人数、距离、名单
+  function startCustomNature({ count, distance, names }) {
+    if (mode !== 'menu') return;
+    readyLook();
+    stashCourse();
+    COURSES.custom.length = distance;
+    PLAYER.batchNames = names;
+    PLAYER.nature = true;
+    race.nature = true;
+    extras.setNature(true);
+    applyCourse('custom', count);
+    resetSpectate();
+    rig.update(race.view, mode, time, 0, true);
+    requestLandscapeFullscreen();
+    beginCountdown();
+  }
+
+  /* ---------------- 联机 ---------------- */
+
+  let session = null;
+  let lobbyData = null;
+  let joinTries = 0;
+
+  const myLook = () => ({
+    skin: PLAYER.skin, model: PLAYER.model, finish: PLAYER.finish, accessories: PLAYER.accessories, trail: PLAYER.trail,
+    color: PLAYER.skin === 'diy' ? DIY.color : undefined
+  });
+
+  async function ensureOnline() {
+    if (net.online || (await connect())) return true;
+    ui.toast('连不上联机服务器(单机玩法照常)');
+    return false;
+  }
+
+  async function startGlobal() {
+    if (mode !== 'menu' || session || !(await ensureOnline())) return;
+    try {
+      const { room } = await api('global');
+      joinRoom(room);
+    } catch (error) {
+      ui.toast(error.message);
+    }
+  }
+
+  async function createPrivate(config) {
+    if (mode !== 'menu' || session || !(await ensureOnline())) return;
+    try {
+      const { code } = await api('rooms', config);
+      joinRoom(`p${code}`);
+    } catch (error) {
+      ui.toast(error.message);
+    }
+  }
+
+  async function joinPrivate(code) {
+    if (mode !== 'menu' || session || !(await ensureOnline())) return;
+    if (!/^\d{6}$/.test(code)) {
+      ui.toast('房间码是 6 位数字');
+      return;
+    }
+    try {
+      const { room } = await api(`rooms/${code}`);
+      joinRoom(room);
+    } catch (error) {
+      ui.toast(error.message);
+    }
+  }
+
+  function joinRoom(room) {
+    if (mode !== 'menu' || session) return;
+    document.activeElement?.blur();
+    // 默认昵称「我」在别人眼里没法分辨：联机前换成账号名或随机昵称
+    if (PLAYER.name === '我') {
+      const nick = state.ent.nickname || randomNick();
+      PLAYER.name = race.player.name = nick;
+      ui.setName(nick);
+      try {
+        localStorage.setItem('duck-name', nick);
+      } catch {
+        // 存不了就只在本局生效
+      }
+    }
+    readyLook();
+    meta.close();
+    ui.setDrawerOpen(false);
+    requestLandscapeFullscreen();
+    if (touchOn && controls.mode === 'gyro' && !controls.listening) controls.enableGyro();
+    lobbyData = null;
+    session = new Online({ race, room, look: myLook(), name: PLAYER.name, hooks: onlineHooks });
+    mode = 'warmup';
+    ui.setMode(mode);
+    renderRoom();
+  }
+
+  // 按房间距离搭联机赛场
+  function buildArena(distance) {
+    stashCourse();
+    COURSES.online.length = distance;
+    setCourse('online', RACE.duckCount);
+    resetCameraState();
+    track.rebuild();
+    race.nature = false;
+    race.net = session;
+    extras.setNature(false);
+    race.resetOnline(onlineLayout(distance));
+    Object.assign(race.player, { s: session.body.s, l: session.body.l });
+    river.rebuild();
+    ducks.reset(race.ducks);
+    effects.reset();
+    swarm.clear();
+    ui.clearRoll();
+    ui.clearInk();
+    document.body.dataset.online = '1';
+    race.updateTransforms(time, 0);
+    rig.update(race.player, mode, time, 0, true);
+    arenaDistance = distance;
+  }
+  let arenaDistance = 0;
+
+  function renderRoom() {
+    if (!session || session.phase !== 'lobby') return;
+    meta.room({
+      kind: session.kind,
+      code: session.room.slice(1),
+      pid: session.pid,
+      data: lobbyData,
+      handlers: {
+        leave: () => leaveOnline(),
+        ready: (v) => session.send({ t: 'ready', v }),
+        config: (c) => {
+          document.activeElement?.blur();
+          session.send({ t: 'cfg', ...c });
+        },
+        start: () => session.send({ t: 'go' })
+      }
+    });
+  }
+
+  const onlineHooks = {
+    toast: (text) => ui.toast(text),
+    onFar: (list) => swarm.set(list),
+    onWelcome(m) {
+      joinTries = 0;
+      buildArena(m.distance);
+      renderRoom();
+      if (m.phase === 'racing') {
+        meta.hideRoom();
+        startAt = performance.now() + m.startIn;
+        race.elapsed = m.elapsed / 1000;
+        beginCountdown();
+      }
+    },
+    onLobby(m) {
+      lobbyData = m;
+      if (m.distance !== arenaDistance && session.joined) buildArena(m.distance);
+      renderRoom();
+    },
+    onStart(m) {
+      meta.hideRoom();
+      if (m.distance !== arenaDistance) buildArena(m.distance);
+      race.total = m.n;
+      raceHit = false;
+      startAt = performance.now() + m.in;
+      beginCountdown();
+    },
+    ink() {
+      raceHit = true;
+      ui.inkSplat();
+      ui.toast('🦑 被墨汁糊脸啦！');
+    },
+    grab() {
+      raceHit = true;
+      trackStat('tentacle');
+    },
+    async onResult(m) {
+      race.running = false;
+      mode = 'finished';
+      ui.setMode(mode);
+      meta.hideRoom();
+      if (m.finished) recordFinish(m.rank, m.total, session.distance);
+      const awards = [];
+      if (session.kind === 'global') {
+        if (!m.qualified) awards.push('完赛率不足 80%，本局无奖励');
+        else if (m.reward?.champion) awards.push('👑 冠军！限定皮肤自选券 +1 · 全球漂流皇冠 · 鎏金拖尾');
+        if (m.reward?.top) awards.push('🏄 前列达成：巅峰冲浪者拖尾');
+      }
+      const board = m.board.map((r) => ({ rank: r.rank, name: r.name, me: r.pid === session.pid }));
+      if (m.rank > board.length) board.push({ rank: m.rank, name: PLAYER.name, me: true });
+      const show = () => ui.showResult(m.rank, m.time, { board, awards, total: m.total, online: true, title: session?.kind === 'global' ? '今日全球漂流排行榜' : '好友房排行' });
+      show();
+      // 随机类奖励排在服务器的待领队列里，拉一次会话即到账
+      if (session.kind === 'global' && m.qualified) {
+        try {
+          net.notices.length = 0;
+          await refreshSession();
+          awards.push(...net.notices.splice(0));
+          if (mode === 'finished') show();
+          meta.loadChampion();
+        } catch {
+          // 下次打开游戏时自动补发
+        }
+      }
+    },
+    onClosed(reason) {
+      const kind = session?.kind;
+      leaveOnline();
+      // 这一场刚发车：自动去下一间
+      if (reason === 'moved' && kind === 'global' && joinTries++ < 3) startGlobal();
+      else ui.toast(reason === 'moved' ? '比赛刚刚发车，请再试一次' : reason);
+    }
+  };
+
+  function leaveOnline() {
+    session?.close();
+    session = null;
+    arenaDistance = 0;
+    meta.hideRoom();
+    delete document.body.dataset.online;
+    race.net = null;
+    race.input.drift = false;
+    swarm.clear();
+    ui.clearInk();
+    ui.clearRoll();
+    ui.hideResult();
+    ui.countdown('');
+    resetFeed();
+    resetCameraState();
+    restoreCourse();
+    race.reset();
+    river.rebuild();
+    ducks.reset(race.ducks);
+    effects.reset();
+    race.setupPartner();
+    ducks.relabel(race.ducks[1]);
+    rig.resetOrbit();
+    mode = 'menu';
+    ui.setMode(mode);
+    ui.update(race);
+    syncDrawerOffset();
+    rig.update(race.player, mode, time, 0, true);
+  }
+
+  // 任务/成就统计(纯自然观赛不计)
+  function recordFinish(rank, field, distance) {
+    if (race.nature || distance < 1000) return;
+    trackStat('finish');
+    if (raceHit) trackStat('hitFinish');
+    if (field >= 4) {
+      if (rank <= 5) trackStat('top5');
+      if (rank <= 3) trackStat('top3');
+      if (rank === 1) trackStat('win');
+    }
+  }
+
   function startNature() {
     if (mode !== 'menu') return;
     document.activeElement?.blur();
@@ -570,42 +876,6 @@ async function boot() {
     rebuildRace();
     requestLandscapeFullscreen();
     beginCountdown();
-  }
-
-  async function startDaily(simulated) {
-    if (mode !== 'menu') return;
-    const status = dailyStatus();
-    if (!simulated && !status.open) return;
-    document.activeElement?.blur();
-    ui.setDailyOpen(false);
-    requestLandscapeFullscreen();
-    const entries = await loadEntries(status.raceKey);
-    if (mode !== 'menu') return;
-    savedCourse = COURSE.key;
-    savedCount = RACE.duckCount;
-    race.nature = false;
-    race.daily = { seed: status.raceKey, entries };
-    setCourse(DAILY.course, DAILY.rosterSize); // 全服赛固定 80 只，保证各端同一场比赛
-    seedRandom(status.raceKey); // 赛道中心线也要用同一颗种子
-    resetCameraState();
-    track.rebuild();
-    race.reset();
-    river.rebuild();
-    ducks.reset(race.ducks);
-    effects.reset();
-    ui.clearRoll();
-    ui.clearInk();
-    extras.setNature(true);
-    resetSpectate();
-    rig.update(race.view, mode, 0, 0, true);
-    beginCountdown();
-  }
-
-  function onNatureToggle(on) {
-    PLAYER.nature = on;
-    race.nature = on;
-    extras.setNature(on);
-    if (mode === 'menu') rebuildRace();
   }
 
   // 观赛镜头：第 1 名每帧跟随，其余固定
@@ -682,25 +952,12 @@ async function boot() {
     return rows;
   }
 
+  // 纯自然观赛结算：前 12 名 + 自己
   function finishAuto() {
     const rank = race.player.finishRank || race.ranking.indexOf(race.player) + 1;
-    let board = null;
-    const awards = [];
-    if (race.daily) {
-      board = buildBoard();
-      const registered = race.player.entryId === 'me';
-      if (registered) {
-        const fresh = awardFor(rank);
-        for (const key of fresh) awards.push(`🎁 解锁【${REWARDS[key].label}】`);
-        if (!fresh.length) awards.push('奖励已在背包(DIY 工坊可用)');
-        extras.refreshDiy();
-      } else {
-        awards.push('未报名：报名后参赛才能领取奖励');
-      }
-    }
     mode = 'finished';
     ui.setMode(mode);
-    ui.showResult(rank, race.elapsed, board, awards);
+    ui.showResult(rank, race.elapsed, { board: buildBoard() });
   }
 
   // 只有视觉效果的事件：离镜头远(几百只鸭同场时每秒几十个)就不做粒子/抖动/气泡
@@ -714,6 +971,16 @@ async function boot() {
     if (VISUAL_ONLY.has(event.type) && !involvesPlayer(event)) {
       const where = event.position ?? event.duck?.position ?? event.from?.position ?? event.a?.position;
       if (where && where.distanceToSquared(view.position) > 90 * 90) return;
+    }
+    // 任务统计
+    if (!race.nature) {
+      if (event.type === 'miniBoost' && event.duck === player) trackStat('drift');
+      if (event.type === 'item' && event.duck === player) trackStat('item');
+      if (event.type === 'ink' && (event.targets ?? [event.target]).includes(player)) raceHit = true;
+      if (event.type === 'monsterStrike' && event.ducks.includes(player) && !race.net) {
+        raceHit = true;
+        trackStat('tentacle');
+      }
     }
     switch (event.type) {
       case 'crash':
@@ -936,10 +1203,8 @@ async function boot() {
         }
         break;
       case 'playerFinish':
-        if (auto()) {
-          finishWait = 6; // 多看几秒其他鸭冲线，再出榜
-          ding();
-        } else {
+        if (!auto()) {
+          recordFinish(event.rank, race.ducks.length, RACE.finishS - RACE.startS);
           mode = 'finished';
           ui.setMode(mode);
           ui.showResult(event.rank, event.time);
@@ -950,8 +1215,8 @@ async function boot() {
 
   // 跟随画面的 DOM 效果：速度线、漂移蓄力弧
   const projected = new THREE.Vector3();
-  // 头顶世界标签(炸弹倒计时 / 宿敌)：DOM + translate3d，同屏最多 3 个，只在数量变化时动 DOM 结构
-  const TAG_MAX = 3;
+  // 头顶世界标签(炸弹倒计时 / 宿敌 / 休眠气泡)：DOM + translate3d，同屏最多 6 个，只在数量变化时动 DOM 结构
+  const TAG_MAX = 6;
   const tagEls = [];
   const tagProj = new THREE.Vector3();
   function updateTags() {
@@ -961,6 +1226,7 @@ async function boot() {
       const view = race.view;
       for (const d of race.ducks) {
         if (d.bomb > 0) picks.push({ d, text: `💣 ${d.bomb.toFixed(1)}`, cls: 'bomb', score: -1000 + d.position.distanceToSquared(view.position) });
+        else if (d.asleep && !d.finishRank) picks.push({ d, text: '💤', cls: 'sleep', score: d.position.distanceToSquared(view.position) });
         else if (d.id === me.nemesisId && !d.finishRank) picks.push({ d, text: '🔥宿敌', cls: 'nemesis', score: d.position.distanceToSquared(view.position) });
       }
       picks.sort((a, b) => a.score - b.score);
@@ -976,7 +1242,7 @@ async function boot() {
       let shown = false;
       if (pick) {
         tagProj.copy(pick.d.position);
-        tagProj.y += 2.9 * pick.d.size * RACE.visualScale + 0.4;
+        tagProj.y += (pick.cls === 'sleep' ? 2.3 : 2.9) * pick.d.size * RACE.visualScale + 0.4;
         tagProj.project(rig.camera);
         if (tagProj.z < 1 && Math.abs(tagProj.x) < 1.1 && Math.abs(tagProj.y) < 1.1) {
           el.style.transform = `translate3d(${((tagProj.x + 1) / 2) * innerWidth}px, ${((1 - tagProj.y) / 2) * innerHeight}px, 0) translate(-50%, -100%)`;
@@ -1048,22 +1314,7 @@ async function boot() {
 
   const extras = new Extras({
     toast: (text) => ui.toast(text),
-    onLook() {
-      const { player } = race;
-      player.model = PLAYER.model;
-      player.skin = PLAYER.skin;
-      player.finish = PLAYER.finish;
-      player.accessories = [...PLAYER.accessories];
-      player.spring.trigger(2.8);
-      race.setupPartner();
-      ducks.relabel(race.ducks[1]);
-      effects.reset();
-    },
-    onNature: onNatureToggle,
-    onNames(list) {
-      PLAYER.batchNames = list;
-      if (mode === 'menu' && !race.daily) rebuildRace();
-    },
+    onLook: applyLook,
     onAuto: (on) => (race.autoItems = on),
     onCam(kind) {
       spectate = kind;
@@ -1074,22 +1325,70 @@ async function boot() {
       if (kind === 'mine') race.focus = null;
     },
     onSpeed: (value) => setSpeed(value),
-    onDaily: {
-      async join() {
-        const status = dailyStatus();
-        const { synced } = await register(status.raceKey);
-        extras.tickDaily();
-        ui.toast(synced ? '报名成功，已同步云端 ✓' : cloudEnabled ? '云端失败，已保存在本机 ✓' : '报名成功(本机模拟池) ✓');
-      },
-      go: () => startDaily(false),
-      sim: () => startDaily(true)
+    onDiyLocked: () => meta.open('diy'),
+    onSnapshot() {
+      // 没开 preserveDrawingBuffer：渲染后同一任务里立刻取图
+      renderer.render(scene, rig.camera);
+      const link = Object.assign(document.createElement('a'), { href: renderer.domElement.toDataURL('image/png'), download: 'my-duck.png' });
+      link.click();
+      ui.toast('📸 照片已保存');
     }
   });
+
+  let lastEnt = JSON.stringify(state.ent);
+  let lastOwned = '';
+  const meta = new Meta({
+    toast: (text) => ui.toast(text),
+    equip(ref) {
+      const { kind, id } = parseRef(ref);
+      if (kind === 'skin' || kind === 'color') PLAYER.skin = id;
+      else if (kind === 'trail') PLAYER.trail = id;
+      else PLAYER.accessories = [...PLAYER.accessories.filter((a) => ACCESSORIES[a].slot !== ACCESSORIES[id].slot), id];
+      applyLook();
+      ui.refreshMenu();
+    },
+    startGlobal,
+    createRoom: createPrivate,
+    joinRoom: joinPrivate,
+    startNature: startCustomNature,
+    // 解锁状态变化：刷新换装抽屉与 DIY 面板
+    changed() {
+      const ent = JSON.stringify(state.ent);
+      const owned = Object.keys(state.progress.owned).join() + ent;
+      if (owned === lastOwned) return;
+      lastOwned = owned;
+      ui.refreshMenu();
+      if (ent !== lastEnt) {
+        lastEnt = ent;
+        extras.refreshDiy();
+        if (mode === 'menu' && PLAYER.skin !== 'diy' && enforceOwned()) applyLook();
+      }
+    }
+  });
+  const sourceGo = (ref) => {
+    const go = sourceOf(ref).go;
+    return go === 'global' ? 'collection' : go;
+  };
+  document.getElementById('global-btn').addEventListener('click', startGlobal);
+  document.getElementById('private-btn').addEventListener('click', () => meta.open('private'));
+  document.getElementById('nature-start-btn').addEventListener('click', () => meta.open('nature'));
+  document.getElementById('stamps').addEventListener('click', () => ui.toast('回大厅打开「图鉴」查看配色收集'));
   extras.setNature(PLAYER.nature);
   race.nature = PLAYER.nature;
   if (PLAYER.nature) rebuildRace();
   document.querySelector('[data-tab="diy"]').addEventListener('click', () => extras.equip());
-  setInterval(() => mode === 'menu' && extras.tickDaily(), 1000);
+
+  // 邀请链接 / 房间链接进来的
+  const query = new URLSearchParams(location.search);
+  if (query.get('invite')) meta.invitePrefill = query.get('invite').toUpperCase().slice(0, 6);
+  connect().then((ok) => {
+    if (!ok) return;
+    meta.loadChampion();
+    if (net.notices.length) ui.toast(net.notices.splice(0).join(' · '));
+    if (query.get('room')) joinPrivate(query.get('room'));
+    else if (query.get('join') === 'global') startGlobal();
+    else if (meta.invitePrefill && !state.ent.registered) meta.open('account');
+  });
 
   /* ---------------- 导演控制台(隐藏)：?director=1 或 5 连击 Logo ---------------- */
 
@@ -1165,7 +1464,8 @@ async function boot() {
     last = Number.isFinite(now) ? now : performance.now();
 
     if (mode === 'countdown') {
-      countdown -= dt;
+      // 联机赛按服务器给的发车时刻倒数，掉帧也不会落后
+      countdown = session ? (startAt - performance.now()) / 1000 : countdown - dt;
       const label = countdown > 0 ? String(Math.ceil(countdown)) : 'GO!';
       if (label !== countdownLabel) {
         countdownLabel = label;
@@ -1173,7 +1473,7 @@ async function boot() {
       }
       if (countdown <= 0) {
         mode = 'race';
-        // 模拟时钟归零：机关(巡逻漩涡/水柱)按 time 运动，每日赛必须所有人从同一刻开始
+        // 模拟时钟归零：机关(巡逻漩涡/水柱)按 time 运动
         time = 0;
         accumulator = 0;
         controls.calibrate(); // 以开赛时的握持姿势为正
@@ -1231,6 +1531,11 @@ async function boot() {
       }
     }
     updateFocus();
+    // 纯自然观赛：前 10 名冲线后多看几秒再出榜
+    if (race.nature && mode === 'race' && !finishWait && race.finishCount >= Math.min(10, race.ducks.length)) {
+      finishWait = 6;
+      ding();
+    }
     if (finishWait > 0 && mode === 'race' && ((finishWait -= dt) <= 0 || race.finishCount >= race.ducks.length)) {
       finishWait = 0;
       finishAuto();
@@ -1252,11 +1557,23 @@ async function boot() {
     } catch (error) {
       guard('river', error);
     }
-    rig.update(focus, inMenu ? 'menu' : mode === 'countdown' ? 'countdown' : 'race', time, dt, jumped);
+    rig.update(focus, inMenu ? 'menu' : mode === 'countdown' || mode === 'warmup' ? 'countdown' : 'race', time, dt, jumped);
     try {
       boxes.update(time, race.boxes, focus.s);
       effects.update(dt, time, race, renderer.domElement.height, inMenu);
-      ducks.sync(race.ducks, rig.camera, inMenu ? race.player.position : null, time, dt, innerHeight);
+      // 联机没有鸭间碰撞：紧贴在自己身后的鸭会挡住镜头，不画
+      const me = race.player;
+      const shown = race.net ? race.ducks.filter((d) => d === me || !(d.s < me.s - 0.5 && me.s - d.s < 9 && Math.abs(d.l - me.l) < 2.2)) : race.ducks;
+      ducks.sync(shown, rig.camera, inMenu ? me.position : null, time, dt, innerHeight);
+      if (session) {
+        let from = me.s;
+        let to = me.s;
+        for (const d of race.ducks) {
+          from = Math.min(from, d.s);
+          to = Math.max(to, d.s);
+        }
+        swarm.update(new Set([session.pid, ...session.nearIds]), focus.s, from, to);
+      }
     } catch (error) {
       guard('render-prep', error);
     }
@@ -1276,7 +1593,7 @@ async function boot() {
   });
   renderer.setAnimationLoop(tick);
 
-  if (import.meta.env.DEV) window.__game = { setSpeed, controls, race, renderer, scene, rig, river, ducks, effects, ui, extras, startDaily, get mode() { return mode; } };
+  if (import.meta.env.DEV) window.__game = { setSpeed, controls, race, renderer, scene, rig, river, ducks, effects, ui, extras, meta, swarm, get session() { return session; }, get mode() { return mode; } };
 }
 
 boot().catch((error) => {

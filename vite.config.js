@@ -47,7 +47,12 @@ export default defineConfig({
   define: { __HAS_BGM__: JSON.stringify(existsSync('public/bgm.mp3')) },
   plugins: [inlineCssPlugin()],
   // host: 允许手机通过局域网访问；allowedHosts: 允许内网穿透域名访问
-  server: { host: true, allowedHosts: true },
+  // 本地联调：/api 与 /ws 转给 wrangler dev(端口 8787)
+  server: {
+    host: true,
+    allowedHosts: true,
+    proxy: { '/api': 'http://127.0.0.1:8787', '/ws': { target: 'ws://127.0.0.1:8787', ws: true } }
+  },
   build: {
     target: 'es2020', // 兼容 iOS Safari 14+ / 国内主流内核
     chunkSizeWarningLimit: 800,

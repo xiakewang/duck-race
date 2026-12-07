@@ -1,0 +1,145 @@
+// 联机赛的确定性规则(纯函数，Worker 做权威模拟，客户端用同一份做本机预测)。
+// 一维赛道进度 s + 横向 l；无鸭间碰撞(万人同场没法两两算)。
+import { DRIFT, HANDLING, RACE, SKILLS, ITEMS, MONSTER } from '../config.js';
+
+export const NET = {
+  startS: 80,
+  pace: 17.7,
+  idlePace: 0.82,       // 自由漂流只有水流基础推力
+  idleAfter: 10,        // 秒无操作 → 自由漂流
+  globalDistance: 4800,
+  qualify: 0.8,         // 完赛率达到 80% 即可领奖
+  grace: 45,            // 首位冲线后再等这么久收场
+  countdown: 3,
+  lobby: { first: 15, extend: 2, max: 30, lockAt: 50, lock: 5 },
+  near: 60,             // AOI：每人只下发最近 60 名对手的完整状态
+  farMax: 4000          // 远景轻量坐标上限(超过则等距抽样)
+};
+
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const damp = (a, b, k, dt) => a + (b - a) * (1 - Math.exp(-k * dt));
+const smoothstep = (x, a, b) => {
+  const t = clamp((x - a) / (b - a), 0, 1);
+  return t * t * (3 - 2 * t);
+};
+
+export const finishS = (distance) => NET.startS + distance;
+
+// 与 Track.halfAt 一致：冲刺直道略窄
+export function halfAt(s, distance) {
+  const k = smoothstep(s, NET.startS + distance * 0.855, NET.startS + distance * 0.885);
+  return RACE.halfWidth * (1 - (1 - RACE.sprintNarrow) * k);
+}
+
+export const createBody = (s = NET.startS, l = 0) => ({
+  s, l, vs: 0, vl: 0, boost: 0, boostDur: 1, boostPower: 1, boostMul: 1, turbo: 0, turboCd: 0, nitro: 0, slow: 0, spin: 0, immune: 0,
+  drift: 0, driftT: 0, finished: false
+});
+
+// input: { steer: -1..1, drift: bool }；asleep 时一律视为零输入。返回本步触发的漂移喷射段位(0 表示没有)
+export function stepBody(d, input, dt, distance, asleep = false) {
+  for (const key of ['boost', 'turbo', 'turboCd', 'nitro', 'slow', 'spin', 'immune']) d[key] = Math.max(0, d[key] - dt);
+  const half = halfAt(d.s, distance) - RACE.duckRadius;
+  const steer = asleep ? 0 : clamp(input.steer || 0, -1, 1);
+  const drift = !asleep && Boolean(input.drift);
+  let level = 0;
+
+  if (!d.drift && drift && Math.abs(steer) > 0.2 && d.spin <= 0 && !d.finished) {
+    d.drift = Math.sign(steer);
+    d.driftT = 0;
+  }
+  if (d.drift) {
+    if (!drift || d.spin > 0 || d.finished) {
+      if (!asleep && d.spin <= 0 && !d.finished && d.driftT >= DRIFT.charge) {
+        level = d.driftT >= DRIFT.charge3 ? 3 : d.driftT >= DRIFT.charge2 ? 2 : 1;
+        d.boost = d.boostDur = [0, DRIFT.boost, DRIFT.boost2, DRIFT.boost3][level];
+        d.boostPower = [0, DRIFT.multiplier, DRIFT.multiplier2, DRIFT.multiplier3][level];
+      }
+      d.drift = 0;
+      d.driftT = 0;
+    } else {
+      d.driftT += dt;
+      const k = Math.sign(steer) === d.drift ? 1 : Math.sign(steer) === -d.drift ? 0.3 : 0.7;
+      d.vl = damp(d.vl, d.drift * DRIFT.steer * k, DRIFT.damp, dt);
+    }
+  }
+  if (!d.drift) d.vl = damp(d.vl, d.spin > 0 ? 0 : steer * HANDLING.steerSpeed, asleep ? 2 : 9, dt);
+
+  let target = NET.pace * (1.05 - 0.1 * (d.l / half) ** 2);
+  if (asleep) {
+    target *= NET.idlePace;
+    d.boost = d.turbo = d.nitro = 0;
+  }
+  let want = 1;
+  if (d.turbo > 0) want = SKILLS.turbo.multiplier;
+  if (d.nitro > 0) want = Math.max(want, ITEMS.nitro.multiplier);
+  if (d.boost > 0) want = Math.max(want, 1 + (d.boostPower - 1) * Math.min(1, d.boost / (d.boostDur || 1)));
+  d.boostMul = damp(d.boostMul, want, want > d.boostMul ? 7 : 2.2, dt);
+  target *= d.boostMul;
+  if (d.slow > 0) target *= 0.55;
+  if (d.finished) target = Math.max(0, Math.min(6, (finishS(distance) + 60 - d.s) * 0.2));
+
+  d.vs = damp(d.vs, target, 4, dt);
+  d.s += d.vs * dt;
+  d.l += d.vl * dt;
+  if (Math.abs(d.l) > half) {
+    if (d.drift) {
+      d.drift = 0;
+      d.driftT = 0;
+      d.vs *= 0.92;
+    }
+    d.l = Math.sign(d.l) * half;
+    d.vl = 0;
+  }
+  return level;
+}
+
+export function useTurbo(d) {
+  if (d.turboCd > 0 || d.finished) return false;
+  d.turbo = SKILLS.turbo.duration;
+  d.turboCd = SKILLS.turbo.cooldown;
+  return true;
+}
+
+/* ---------------------------------------------------------------- 机关(按距离与开赛时间确定) */
+
+export function buildBoxes(distance) {
+  const boxes = [];
+  for (let s = NET.startS + 75; s < finishS(distance) - 60; s += 90) {
+    const half = halfAt(s, distance) - 1.2;
+    for (let i = 0; i < 4; i++) boxes.push({ s, l: (i / 3 - 0.5) * 2 * half });
+  }
+  return boxes;
+}
+
+const LAIR = { period: 6, warn: 1.2, gap: 230 };
+export function buildLairs(distance) {
+  const lairs = [];
+  const spots = [-0.42, 0.05, 0.42];
+  for (let s = NET.startS + 300, i = 0; s < finishS(distance) - 200; s += LAIR.gap, i++) {
+    lairs.push({ s, l: spots[(i * 2) % 3] * RACE.halfWidth, phase: (i * 1.7) % LAIR.period });
+  }
+  return lairs;
+}
+
+// 开赛后 t 秒时巢穴的状态：预警 → 触手拍出(cooldown，t 从 0 计) → 潜伏
+export function lairState(lair, t) {
+  const cycle = (t + lair.phase) % LAIR.period;
+  if (cycle < LAIR.warn) return { state: 'warn', t: cycle, warnTime: LAIR.warn };
+  if (cycle < LAIR.warn + MONSTER.cooldown) return { state: 'cooldown', t: cycle - LAIR.warn, warnTime: LAIR.warn };
+  return { state: 'idle', t: 0, warnTime: LAIR.warn };
+}
+
+// (t0, t1] 之间是否拍下
+export const lairStrikes = (lair, t0, t1) => Math.floor((t1 + lair.phase - LAIR.warn) / LAIR.period) > Math.floor((t0 + lair.phase - LAIR.warn) / LAIR.period);
+
+export function grab(d, lair) {
+  if (d.finished || d.immune > 0 || Math.hypot(d.s - lair.s, d.l - lair.l) > MONSTER.radiusS) return false;
+  d.s = Math.max(NET.startS, d.s - 18);
+  d.vs = 0;
+  d.boost = d.turbo = d.nitro = d.drift = d.driftT = 0;
+  d.slow = 1.5;
+  d.spin = 1.2;
+  d.immune = 4;
+  return true;
+}

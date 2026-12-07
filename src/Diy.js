@@ -1,5 +1,6 @@
-// DIY 盲盒工坊的数据层：选项表、当前配置、本地存档(我的专属鸭)、分享码、全服赛奖励
+// DIY 盲盒工坊的数据层：选项表、当前配置、本地存档(我的专属鸭)、分享码
 import { SKINS } from './config.js';
+import { owns } from './profile.js';
 
 export const PROPORTIONS = {
   std: { label: '标准身材', scale: [1, 1, 1] },
@@ -35,9 +36,10 @@ export const SLOTS = {
 
 export const BEAKS = {
   classic: { label: '经典橘' },
-  champagne: { label: '香槟金', spec: { color: '#e8d29a', metalness: 0.95, roughness: 0.22 } },
-  pearl: { label: '珍珠白', spec: { color: '#f6f2ea', roughness: 0.28, clearcoat: 1, clearcoatRoughness: 0.1, sheen: 1, sheenColor: '#ffd6e8' } },
-  obsidian: { label: '黑曜石', spec: { color: '#14141a', metalness: 0.7, roughness: 0.12, clearcoat: 1 } }
+  // 潮玩风三款。果冻透红用菲涅尔边缘透光模拟通透感：鸭嘴背后的身体网格是镂空的，真半透明会看穿到鸭子内部
+  peach: { label: '蜜桃粉', spec: { color: '#ff9db0', roughness: 0.52, clearcoat: 0.4, clearcoatRoughness: 0.45, sheen: 0.7, sheenColor: '#ffe3ea', emissive: '#3a0a14' } },
+  cream: { label: '奶油鹅黄', spec: { color: '#ffe08c', roughness: 0.46, clearcoat: 0.35, clearcoatRoughness: 0.35, emissive: '#2e2206' } },
+  jelly: { label: '果冻透红', spec: { color: '#e8142e', roughness: 0.05, clearcoat: 1, clearcoatRoughness: 0.02, emissive: '#7a0414', rim: '#ff8c96', rimPower: 1.5 } }
 };
 
 export const FINISH_OPTIONS = {
@@ -51,15 +53,11 @@ export const PATTERNS = {
   solid: '纯色', cow: '奶牛斑点', checker: '棋盘格', bolt: '闪电', heart: '爱心', rainbow: '渐变彩虹'
 };
 
-// 奖励(永久，存 localStorage)：全服赛发放，DIY 工坊解锁
-export const REWARDS = {
-  crown: { label: '全服冠军纯金王冠', desc: '每日全服赛第 1 名' },
-  koi: { label: '锦鲤七彩流光', desc: '每日全服赛前 10 名' },
-  badge: { label: '漂流先锋', desc: '每日全服赛完赛' }
-};
+// DIY 部件里仅有的两个锁：与整套资产的拥有情况挂钩
+export const hasReward = (key) =>
+  key === 'crown' ? owns('acc:globalCrown') || owns('legacy:champion') : key === 'koi' ? owns('trail:koi') : false;
 
 const KEY = 'duck-diy';
-const REWARD_KEY = 'duck-rewards';
 
 const read = (key, fallback) => {
   try {
@@ -84,15 +82,6 @@ export const DEFAULT = {
 
 // 运行时配置：改动后 version 递增，渲染层据此重绘贴图与挂件
 export const DIY = { ...DEFAULT, version: 1 };
-
-export const rewards = read(REWARD_KEY, {});
-export const hasReward = (key) => Boolean(rewards[key]);
-export function grantReward(key) {
-  const fresh = !rewards[key];
-  rewards[key] = true;
-  write(REWARD_KEY, rewards);
-  return fresh;
-}
 
 const isUnlocked = (slot, value) => {
   const option = SLOTS[slot].options[value];

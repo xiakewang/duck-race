@@ -1,5 +1,5 @@
 // 比赛逻辑(纯模拟，不碰渲染)：水流、涌浪、追赶、操控与漂移、机关、水怪与水柱、道具、碰撞打转、CP 羁绊、排名
-import { random, seedRandom, unseedRandom } from './rng.js';
+import { random, unseedRandom } from './rng.js';
 import * as THREE from 'three';
 import { MONSTER, RACE, COURSE, PLAYER, SKINS, SKILLS, SPIN, ITEMS, DRIFT, HANDLING, COUPLE, RUBBER_BAND, SWAP, RAMP, AI_SKIN_WEIGHTS, AI_FINISH_WEIGHTS, AI_ACCESSORY_CHANCE, ACCESSORIES, MODEL_OPTIONS, CLASSIC, isClassic } from './config.js';
 import { JellySpring } from './Spring.js';
@@ -32,6 +32,90 @@ function randomAccessories() {
   return Object.values(bySlot);
 }
 
+// 一只鸭的完整状态(单机、纯自然、联机共用)
+export function makeDuck(fields) {
+  return {
+    isPlayer: false,
+    isPartner: false,
+    name: '',
+    model: 'normal',
+    skin: 'classic',
+    finish: 'jelly',
+    accessories: [],
+    trail: null,
+    s: 0,
+    l: 0,
+    vs: 0,
+    vl: 0,
+    pace: RACE.playerPace,
+    phase: 0,
+    spring: new JellySpring(),
+    wobbleCooldown: 0,
+    // 加速来源(剩余秒数)与缓动后的实际倍率
+    turbo: 0,
+    nitro: 0,
+    boost: 0, // 出弯小喷
+    rapid: 0,
+    boostMul: 1,
+    dash: 0, // 起步挤压拉伸动画
+    catchup: 1, // 追赶/领跑阻尼系数
+    rank: 1,
+    captive: false, // 被水怪抓住/甩飞中
+    lift: 0, // 离水高度(水怪、水柱)
+    flip: 0, // 空翻角度
+    hop: 0, // 水柱顶起剩余时间
+    hopCooldown: 0,
+    drift: 0, // 漂移方向 -1/0/1
+    driftCharge: 0,
+    giant: 0,
+    size: 1,
+    slow: 0,
+    stun: 0, // 被冲击波震晕：短时间内不能开漂移
+    boostPower: DRIFT.multiplier,
+    boostDur: 1,
+    boostHitT: -9,
+    kick: 0, // 漂移喷射瞬间的镜头/速度线冲击
+    fenceT: 0,
+    item: null,
+    itemRoll: 0,
+    slimeK: 0, // 黏液减速程度 0~1
+    autoFail: 0,
+    frozen: 0, // 冰壶：被冻住的剩余秒数
+    bomb: 0, // 炸弹倒计时(携带者)
+    bombCool: 0,
+    bombFrom: null,
+    nemesisId: -1, // 最近一次坑过我的鸭
+    giantHits: 0,
+    stunt: 0, // 腾空(跳台/被撞飞/炸飞)剩余秒数
+    stuntDur: 1,
+    stuntH: 2,
+    stuntKind: '',
+    stuntCool: 0,
+    autoArmed: false,
+    itemTimer: 0,
+    spinT: 0,
+    spinDur: SPIN.duration,
+    spinTurns: 1,
+    spinDir: 1,
+    immune: 0,
+    faceT: 0,
+    faceModel: null,
+    swirl: 0,
+    zone: null,
+    surge: 0,
+    finishRank: 0,
+    position: new THREE.Vector3(),
+    waterY: 0,
+    heading: 0, // 行进朝向(不含打转)，尾流用
+    yaw: 0,
+    pitch: 0,
+    roll: 0,
+    slopeF: 0,
+    slopeS: 0,
+    ...fields
+  };
+}
+
 export class Race {
   constructor(track) {
     this.track = track;
@@ -39,7 +123,7 @@ export class Race {
     // axis：键盘 -1/0/1；target：拖动时的目标横向位置；drift：漂移键按住；swipe：滑动方向
     this.input = { axis: 0, target: null, drift: false, swipe: 0, steer: 0 }; // steer：体感/滑屏的连续转向(-1..1)
     this.nature = false; // 纯自然漂流：所有鸭(含玩家)全自动
-    this.daily = null; // 每日全服赛：{ seed, entries }，用日期种子保证全球同一场比赛
+    this.net = null; // 联机会话(见 net/Online.js)：模拟由服务器权威，本地只做预测与插值
     this.autoItems = false; // 手动模式下玩家鸭也自动放技能
     this.focus = null; // 观赛镜头/特效跟随的鸭，默认玩家
     this.reset();
@@ -50,26 +134,65 @@ export class Race {
     return this.focus ?? this.player;
   }
 
-  // 经典竞速：无河面道具箱，改为定时盲盒技能(每日全服赛保持原规则)
+  // 经典竞速：无河面道具箱，改为定时盲盒技能
   get classic() {
-    return isClassic() && !this.daily;
+    return isClassic() && !this.net;
   }
 
-  // 自动放技能：纯自然/全服赛里所有鸭，手动模式里只有开了托管的玩家
+  // 自动放技能：纯自然里所有鸭，手动模式里只有开了托管的玩家
   #auto(duck) {
-    return this.nature || Boolean(this.daily) || (duck.isPlayer && this.autoItems);
+    return this.nature || (duck.isPlayer && this.autoItems);
   }
 
-  // 批量起名：按顺序分配给人机鸭头顶，名字不够的保持原名
+  // 批量起名(纯自然观赛)：打乱后分给全部鸭子(含自己那只)，名单里的人起跑位置完全随机
   applyNames(list) {
-    const bots = this.ducks.filter((d) => !d.isPlayer && !d.isPartner);
-    list.slice(0, bots.length).forEach((name, i) => (bots[i].name = name));
+    const names = [...list];
+    for (let i = names.length - 1; i > 0; i--) {
+      const j = Math.floor(random() * (i + 1));
+      [names[i], names[j]] = [names[j], names[i]];
+    }
+    names.slice(0, this.ducks.length).forEach((name, i) => (this.ducks[i].name = name));
+  }
+
+  // 联机赛场：只有自己，对手由会话按服务器快照填进来；机关位置由会话给出
+  resetOnline({ boxes, lairs }) {
+    this.focus = null;
+    unseedRandom();
+    this.track.generateZones();
+    this.hazards = new Hazards(this);
+    this.hazards.monsters = lairs.map((m) => ({ ...m, state: 'idle', t: 0, warnTime: 1.2, target: null, targets: [], throwTo: 0, from: null }));
+    this.river = new RiverEvents(this);
+    this.ramps = [];
+    this.track.ramps = this.ramps;
+    this.hooks = [];
+    this.baits = [];
+    this.swaps = [];
+    this.soaps = [];
+    this.running = false;
+    this.elapsed = 0;
+    this.finishCount = 0;
+    this.events = [];
+    this.cooldowns = { turbo: 0, shock: 0 };
+    this.sprintAnnounced = false;
+    this.partner = null;
+    this.linked = false;
+    this.cooling = [];
+    this.boxes = boxes.map((b) => ({ ...b, respawn: 0, position: this.track.toWorld(b.s, b.l) }));
+    Object.assign(this.input, { axis: 0, target: null, drift: false, swipe: 0, steer: 0 });
+    this.player = makeDuck({
+      id: 0, isPlayer: true, name: PLAYER.name, model: PLAYER.model, skin: PLAYER.skin, finish: PLAYER.finish,
+      accessories: [...PLAYER.accessories], trail: PLAYER.trail, s: RACE.startS - 6, l: 0
+    });
+    this.ducks = [this.player];
+    this.ranking = [this.player];
+    this.updateTransforms(0, 0);
   }
 
   reset() {
     this.focus = null;
-    if (this.daily) seedRandom(this.daily.seed);
-    else unseedRandom();
+    this.total = null;
+    this.leaders = null;
+    unseedRandom();
     this.track.generateZones();
     this.hazards = new Hazards(this);
     this.river = new RiverEvents(this);
@@ -95,106 +218,43 @@ export class Race {
 
     const count = RACE.duckCount;
     const names = randomNames(count);
-    const columns = 8;
+    const columns = Math.min(8, count);
     const slots = Array.from({ length: count }, (_, i) => i);
-    // 玩家固定在中后段，给超车留空间
-    const playerSlot = Math.floor((count * 0.55) / columns) * columns + 3 + Math.floor(random() * 2);
+    // 玩家固定在中后段，给超车留空间；纯自然观赛则完全随机
+    const playerSlot = this.nature
+      ? Math.floor(random() * count)
+      : Math.min(count - 1, Math.floor((count * 0.55) / columns) * columns + 3 + Math.floor(random() * 2));
     slots.splice(playerSlot, 1);
     // 1 号鸭固定排在玩家右手边，选了情侣皮肤时由它当搭子
     const mate = slots.indexOf(playerSlot + 1);
-    [slots[0], slots[mate]] = [slots[mate], slots[0]];
+    if (mate >= 0) [slots[0], slots[mate]] = [slots[mate], slots[0]];
 
     this.ducks = Array.from({ length: count }, (_, id) => {
       const isPlayer = id === 0;
-      // 全服赛里 0 号也按种子当普通人机生成(外观事后覆盖)，保证全球随机序列一致
-      const asPlayer = isPlayer && !this.daily;
+      const asPlayer = isPlayer;
       const slot = isPlayer ? playerSlot : slots[id - 1];
       const row = Math.floor(slot / columns);
       const col = slot % columns;
       const [slow, fast] = RACE.aiPace;
-      return {
+      return makeDuck({
         id,
         isPlayer,
-        isPartner: false,
         name: asPlayer ? PLAYER.name : names[id],
         model: asPlayer ? PLAYER.model : MODELS[Math.floor(random() * MODELS.length)],
         skin: asPlayer ? PLAYER.skin : weighted(AI_SKIN_WEIGHTS),
         finish: asPlayer ? PLAYER.finish : weighted(AI_FINISH_WEIGHTS),
         accessories: asPlayer ? [...PLAYER.accessories] : randomAccessories(),
+        trail: asPlayer ? PLAYER.trail : null,
         s: RACE.startS - row * 1.8 - random() * 0.5,
         l: (col - (columns - 1) / 2) * 1.9 + (random() - 0.5) * 0.5,
-        vs: 0,
-        vl: 0,
-        pace: (asPlayer ? RACE.playerPace : slow + random() * (fast - slow)) * RACE.paceScale,
+        // 纯自然观赛是公平抽签：玩家鸭和别人一样随机流速
+        pace: (asPlayer && !this.nature ? RACE.playerPace : slow + random() * (fast - slow)) * RACE.paceScale,
         phase: random() * Math.PI * 2,
-        spring: new JellySpring(),
-        wobbleCooldown: 0,
-        // 加速来源(剩余秒数)与缓动后的实际倍率
-        turbo: 0,
-        nitro: 0,
-        boost: 0, // 出弯小喷
-        rapid: 0,
-        boostMul: 1,
-        dash: 0, // 起步挤压拉伸动画
-        catchup: 1, // 追赶/领跑阻尼系数
-        rank: slot + 1,
-        captive: false, // 被水怪抓住/甩飞中
-        lift: 0, // 离水高度(水怪、水柱)
-        flip: 0, // 空翻角度
-        hop: 0, // 水柱顶起剩余时间
-        hopCooldown: 0,
-        drift: 0, // 漂移方向 -1/0/1
-        driftCharge: 0,
-        giant: 0,
-        size: 1,
-        slow: 0,
-        stun: 0, // 被冲击波震晕：短时间内不能开漂移
-        boostPower: DRIFT.multiplier,
-        boostDur: 1,
-        boostHitT: -9,
-        kick: 0, // 漂移喷射瞬间的镜头/速度线冲击
-        fenceT: 0,
-        item: null,
-        itemRoll: 0,
-        slimeK: 0, // 黏液减速程度 0~1
-        autoFail: 0,
-        frozen: 0, // 冰壶：被冻住的剩余秒数
-        bomb: 0, // 炸弹倒计时(携带者)
-        bombCool: 0,
-        bombFrom: null,
-        nemesisId: -1, // 最近一次坑过我的鸭
-        giantHits: 0,
-        stunt: 0, // 腾空(跳台/被撞飞/炸飞)剩余秒数
-        stuntDur: 1,
-        stuntH: 2,
-        stuntKind: '',
-        stuntCool: 0,
-        autoArmed: false,
-        itemTimer: 0,
-        spinT: 0,
-        spinDur: SPIN.duration,
-        spinTurns: 1,
-        spinDir: 1,
-        immune: 0,
-        faceT: 0,
-        faceModel: null,
-        swirl: 0,
-        zone: null,
-        surge: 0,
-        finishRank: 0,
-        position: new THREE.Vector3(),
-        waterY: 0,
-        heading: 0, // 行进朝向(不含打转)，尾流用
-        yaw: 0,
-        pitch: 0,
-        roll: 0,
-        slopeF: 0,
-        slopeS: 0
-      };
+        rank: slot + 1
+      });
     });
     this.player = this.ducks[0];
-    if (this.daily) this.#applyEntries(this.daily.entries ?? []);
-    else if (PLAYER.batchNames.length) this.applyNames(PLAYER.batchNames);
+    if (this.nature && PLAYER.batchNames.length) this.applyNames(PLAYER.batchNames);
     this.sorted = [...this.ducks];
     this.ranking = [...this.ducks];
     // 1 号鸭原本的造型，取消情侣皮肤时还原
@@ -425,21 +485,9 @@ export class Race {
     }
   }
 
-  // 全服赛报名选手：只覆盖外观与名字，不碰任何物理参数 → 比赛结果对所有人一致
-  #applyEntries(entries) {
-    entries.slice(0, this.ducks.length).forEach((entry, i) => {
-      const duck = this.ducks[i];
-      Object.assign(duck, {
-        name: entry.name, skin: entry.skin, model: entry.model ?? duck.model, finish: entry.finish ?? duck.finish,
-        accessories: entry.accessories ?? []
-      });
-      duck.entryId = entry.id;
-    });
-  }
-
   // 玩家选了情侣皮肤时，让 1 号鸭变成“我的CP”
   setupPartner() {
-    if (this.daily || this.nature) {
+    if (this.net || this.nature) {
       this.partner = null;
       Object.assign(this.ducks[1], { isPartner: false });
       return;
@@ -490,6 +538,10 @@ export class Race {
   }
 
   step(dt, time) {
+    if (this.net) {
+      this.net.step(dt, time);
+      return;
+    }
     this.track.updateZones(time);
     if (this.running) {
       this.elapsed += dt;
@@ -642,7 +694,7 @@ export class Race {
     target *= 1 - MONSTER.slimeSlow * duck.slimeK;
     duck.vs = damp(duck.vs, target, 4, dt);
 
-    if (duck.isPlayer && !duck.finishRank && !this.nature && !this.daily) this.#steerPlayer(duck, dt);
+    if (duck.isPlayer && !duck.finishRank && !this.nature) this.#steerPlayer(duck, dt);
     else if (duck.isPartner && !duck.finishRank) {
       const side = this.player.l > 0 ? -2.1 : 2.1;
       duck.vl = damp(duck.vl, clamp((this.player.l + side - duck.l) * 2.2, -6, 6), 5, dt);
@@ -695,8 +747,8 @@ export class Race {
   #itemLogic(duck, dt) {
     if (duck.item && !duck.finishRank && !duck.captive) {
       duck.itemRoll = Math.max(0, duck.itemRoll - dt);
-      if (duck.isPlayer) {
-        // 自动技能(或自然/全服赛托管)：持有道具且正常竞速时，缓冲 0.4 s 后自动释放并清空道具槽
+      if (duck.isPlayer && !this.nature) {
+        // 自动技能托管：持有道具且正常竞速时，缓冲 0.4 s 后自动释放并清空道具槽
         if (this.#auto(duck)) {
           if (!duck.autoArmed) {
             duck.autoArmed = true;
@@ -727,7 +779,7 @@ export class Race {
       const leading = leaderFactors[duck.rank - 1];
       let want = leading ?? 1 + (maxFactor - 1) * smoothstep(front - duck.s, deadZone, fullGap);
       // 玩家被甩开太远时，前排集团收一点速，保证领跑者始终在追得上的范围内
-      if (!duck.isPlayer && duck.rank <= 10) want -= leaderBrake * smoothstep(front - this.player.s, playerReach, playerReach * 2.6);
+      if (!this.nature && !duck.isPlayer && duck.rank <= 10) want -= leaderBrake * smoothstep(front - this.player.s, playerReach, playerReach * 2.6);
       duck.catchup = damp(duck.catchup, want, smoothing, dt);
     });
   }
@@ -795,10 +847,14 @@ export class Race {
     const cell = RACE.duckRadius * 2 * 2.2 * 1.01; // ≥ 两只最大鸭(缩放上限 2.2)的接触距离
     const grid = (this.gridHead ??= new Int32Array(1024)); // 哈希桶(桶内混入别格的鸭无妨，后面按真实距离判定)
     grid.fill(-1);
-    if (!this.gridNext || this.gridNext.length < list.length) this.gridNext = new Int32Array(list.length);
+    if (!this.gridNext || this.gridNext.length < list.length) {
+      this.gridNext = new Int32Array(list.length);
+      this.gridX = new Int32Array(list.length);
+      this.gridY = new Int32Array(list.length);
+    }
     const next = this.gridNext;
-    const cx = (this.gridX ??= new Int32Array(list.length));
-    const cy = (this.gridY ??= new Int32Array(list.length));
+    const cx = this.gridX;
+    const cy = this.gridY;
     for (let i = 0; i < list.length; i++) {
       const d = list[i];
       cx[i] = Math.floor(d.s / cell);
@@ -836,7 +892,7 @@ export class Race {
       this.#boostHit(a);
       this.#boostHit(b);
     }
-    const mass = (duck) => (duck.giant > 0 ? 0.05 : duck.nitro > 0 ? 0.05 : duck.turbo > 0 ? 0.35 : duck.isPlayer ? 0.55 : 1); // 质量倒数
+    const mass = (duck) => (duck.giant > 0 ? 0.05 : duck.nitro > 0 ? 0.05 : duck.turbo > 0 ? 0.35 : duck.isPlayer && !this.nature ? 0.55 : 1); // 质量倒数
     const ia = mass(a);
     const ib = mass(b);
     // 柔和弹性分离：只修正一部分重叠，且单步位移封顶，不再一帧内硬拽开
@@ -960,13 +1016,13 @@ export class Race {
     this.events.push({ type: 'quip', duck, key });
   }
 
-  // 偶尔让玩家附近的一只人机鸭开冲刺
+  // 偶尔让玩家附近的一只人机鸭开冲刺；纯自然观赛则在全场均匀抽(人越多抽得越勤)
   #aiTurbo(dt) {
     if ((this.aiTurboTimer -= dt) > 0) return;
-    this.aiTurboTimer = 1.8 + random() * 2.4;
+    this.aiTurboTimer = (1.8 + random() * 2.4) / (this.nature ? Math.max(1, this.ducks.length / 40) : 1);
     const near = this.ducks.filter((d) => {
       const ahead = d.s - this.player.s;
-      return (!d.isPlayer || this.nature || this.daily) && !d.isPartner && !d.finishRank && d.turbo <= 0 && d.spinT <= 0 && ahead > -36 && ahead < 44;
+      return (!d.isPlayer || this.nature) && !d.isPartner && !d.finishRank && d.turbo <= 0 && d.spinT <= 0 && (this.nature || (ahead > -36 && ahead < 44));
     });
     if (near.length) {
       const duck = near[Math.floor(random() * near.length)];
@@ -1011,6 +1067,7 @@ export class Race {
   }
 
   rankOf(duck) {
+    if (this.net) return duck.rank;
     return this.ranking.indexOf(duck) + 1;
   }
 
@@ -1091,7 +1148,7 @@ export class Race {
   #rollItem(duck) {
     const behind = (duck.rank - 1) / (this.ducks.length - 1);
     const lead = 1 - behind;
-    const auto = this.nature || this.daily;
+    const auto = this.nature;
     const weights = {
       nitro: 1, zap: 1,
       soap: 0.8 + 0.6 * lead,
@@ -1118,6 +1175,7 @@ export class Race {
   }
 
   usePlayerItem() {
+    if (this.net) return this.net.useItem();
     const p = this.player;
     if (!this.running || p.finishRank || p.captive || !p.item || p.itemRoll > 0) return null;
     return this.#useItem(p);
@@ -1241,7 +1299,7 @@ export class Race {
     const targets = [target, ...extras];
     for (const t of targets) {
       // AI 被打中：糊一脸看不清，减速并斗鸡眼；玩家被打中的是屏幕上的墨团
-      if (!t.isPlayer && t.giant <= 0) {
+      if ((!t.isPlayer || this.nature) && t.giant <= 0) {
         t.slow = Math.max(t.slow, 1.6);
         t.turbo = t.boost = 0;
         this.#face(t, 'derpy', 2);
@@ -1291,7 +1349,7 @@ export class Race {
       !((user.isPlayer && d.isPartner) || (user.isPartner && d.isPlayer));
     const rank = user.rank;
     // 自动场里前 3 名发动换位：只和后 20 名互换(大冤种节目效果)
-    if ((this.nature || this.daily) && rank <= 3) {
+    if (this.nature && rank <= 3) {
       const back = order.filter((d) => usable(d) && d.rank > this.ducks.length - 20);
       return back.length ? back[Math.floor(random() * back.length)] : null;
     }
@@ -1388,6 +1446,7 @@ export class Race {
   }
 
   useTurbo() {
+    if (this.net) return this.net.turbo();
     if (!this.#ready('turbo')) return false;
     const p = this.player;
     this.cooldowns.turbo = SKILLS.turbo.cooldown;
@@ -1399,7 +1458,7 @@ export class Race {
 
   // 环形水波弹开周围的鸭。返回命中数，不可用时返回 -1
   useShock() {
-    if (!this.#ready('shock')) return -1;
+    if (this.net || !this.#ready('shock')) return -1;
     const p = this.player;
     this.cooldowns.shock = SKILLS.shock.cooldown;
     const { radius, push } = SKILLS.shock;
@@ -1449,6 +1508,9 @@ export class Race {
         vs = duck.visS;
         vl = duck.visL;
       }
+      // 联机近景的弹性推挤只偏移画面位置(见 net/separate.js)
+      vs += duck.pushS || 0;
+      vl += duck.pushL || 0;
       const p = this.track.toWorld(vs, vl, duck.position);
       const heading = this.track.headingAt(vs);
       const sin = Math.sin(heading);

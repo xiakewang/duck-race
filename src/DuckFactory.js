@@ -81,8 +81,9 @@ function createStyleMaterial(finish, assets, color, { hero = false, time } = {})
   const tinted = color ? { color } : {};
   if (finish === 'toon') {
     return injectShader(new THREE.MeshToonMaterial({ ...tinted, gradientMap: assets.gradient }), key, {
-      emissive: `totalEmissiveRadiance += diffuseColor.rgb * (0.52 + step(0.66, facing) * 0.28);
-        float glint = step(0.955, dot(normal, normalize(vec3(-0.35, 0.62, 0.7))));
+      // 色块边界用 smoothstep 过渡：step 的硬边吃不到 MSAA，会出锯齿
+      emissive: `totalEmissiveRadiance += diffuseColor.rgb * (0.52 + smoothstep(0.63, 0.69, facing) * 0.28);
+        float glint = smoothstep(0.948, 0.962, dot(normal, normalize(vec3(-0.35, 0.62, 0.7))));
         totalEmissiveRadiance += vec3(0.65) * glint;`
     });
   }
@@ -123,11 +124,16 @@ const styleColor = (skin, finish) => {
   return base;
 };
 
-// 漫画风描边：背面外扩一圈的深色壳
+// 漫画风描边：背面沿平滑顶点法线外扩的深色壳(几何见 DuckModels.outlineGeometry)。
+// 权重为 0 的五官区域反而略向内收，保证壳不会和嘴/眼表面争深度
 function createOutlineMaterial() {
-  const material = new THREE.MeshBasicMaterial({ color: '#2a1c2e', side: THREE.BackSide });
+  const material = new THREE.MeshBasicMaterial({ color: '#2a1c2e', side: THREE.BackSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
   material.onBeforeCompile = (shader) => {
-    shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed += normalize(normal) * 0.022;');
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float outlineW;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed += normalize(normal) * mix(-0.006, 0.022, outlineW);')
+      // 深度上整体后退一小段：脖子/翅膀这类凹沟里钻出来的壳会被表面盖住(不出黑点)，外轮廓背后是空的，描边照常可见
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvec4 farther = projectionMatrix * vec4(mvPosition.xyz * (1.0 + 0.09 / length(mvPosition.xyz)), 1.0);\ngl_Position.z = farther.z / farther.w * gl_Position.w;');
   };
   material.customProgramCacheKey = () => 'duck-outline';
   return material;
@@ -198,6 +204,7 @@ export const LITE_KINDS = ['jelly', 'vinyl', 'aurora', 'matte', 'metal', 'stripe
 
 export function liteKind(skinKey, finish) {
   const skin = SKINS[skinKey];
+  if (skinKey === 'porcelain') return 'porcelain';
   if (STYLE_FINISHES.includes(finish)) return finish;
   if (skin.stripes) return 'stripes';
   if (skin.metal && (finish === 'vinyl' || finish === 'matte')) return 'metal';
@@ -665,7 +672,24 @@ function chefGeometry(q, anchors) {
   return hat;
 }
 
+// 全球漂流皇冠：放大的金冠 + 顶上一颗带赤道环的小地球
+function globalCrownGeometry(q, anchors) {
+  const crown = crownGeometry(q, anchors);
+  const base = new THREE.Vector3(0.03, anchors.headTop - 0.045, anchors.headZ);
+  crown.translate(-base.x, -base.y, -base.z);
+  crown.scale(1.25, 1.35, 1.25);
+  const globe = new THREE.SphereGeometry(0.085, q.lens, q.lens - 4);
+  globe.translate(0, 0.38, 0);
+  const equator = new THREE.TorusGeometry(0.11, 0.012, q.tubeRad, q.hat);
+  equator.rotateX(Math.PI / 2 - 0.35);
+  equator.translate(0, 0.38, 0);
+  const merged = mergeGeometries([crown, paint(globe, '#2f9dff'), paint(equator, '#fff3b0')]);
+  merged.translate(base.x, base.y, base.z);
+  return merged;
+}
+
 const BUILDERS = {
+  globalCrown: globalCrownGeometry,
   propeller: propellerGeometry,
   goggles: gogglesGeometry,
   fish: fishGeometry,
@@ -718,7 +742,7 @@ export class DuckFactory {
     this.lidColors = {};
     for (const [key, skin] of Object.entries(SKINS)) {
       this.lidColors[key] = new THREE.Color(skin.lid.color);
-      for (const finish of Object.keys(FINISHES)) this.liteColors[`${key}|${finish}`] = liteColor(skin, finish);
+      for (const finish of Object.keys(FINISHES)) this.liteColors[`${key}|${finish}`] = liteColor(skin, key === 'porcelain' ? 'porcelain' : finish);
     }
     // 五官材质与皮肤无关
     this.beakMaterial = new THREE.MeshStandardMaterial({ color: '#ff7a00', roughness: 0.88, envMapIntensity: 0.35 });
@@ -757,7 +781,7 @@ export class DuckFactory {
       );
     };
     neon.customProgramCacheKey = () => 'acc-neon';
-    const special = { crown: metal, chain: metal, halo: glow, headphones: neon };
+    const special = { crown: metal, globalCrown: metal, chain: metal, halo: glow, headphones: neon };
     this.accessoryMaterials = Object.fromEntries(Object.keys(ACCESSORIES).map((key) => [key, special[key] ?? plain]));
     this.bubbleMaterial = createBubbleMaterial();
     this.bubbleGeometry = createBubbles();
@@ -779,7 +803,8 @@ export class DuckFactory {
     let material = this.heroBodies.get(cacheKey);
     if (!material) {
       const skin = SKINS[skinKey];
-      if (special) material = createSpecialMaterial(skinKey, this.time, this.models[modelKey]);
+      if (skinKey === 'porcelain') material = createStyleMaterial('porcelain', this.assets, styleColor(skin, 'porcelain'), { hero: true, time: this.time });
+      else if (special) material = createSpecialMaterial(skinKey, this.time, this.models[modelKey]);
       else if (STYLE_FINISHES.includes(finish)) material = createStyleMaterial(finish, this.assets, styleColor(skin, finish), { hero: true, time: this.time });
       else material = heroMaterial(skin, finish);
       this.heroBodies.set(cacheKey, material);
@@ -809,7 +834,7 @@ export class DuckFactory {
     };
     parts.tear.renderOrder = 1; // 半透明泪滴要画在眼珠之后
     const bubbles = new THREE.Mesh(this.bubbleGeometry, this.bubbleMaterial);
-    const outline = new THREE.Mesh(first.body, this.outlineMaterial);
+    const outline = new THREE.Mesh(first.outline, this.outlineMaterial);
     group.add(...Object.values(parts), bubbles, outline);
     const accessories = {};
     for (const [key, geometry] of Object.entries(this.accessories[MODEL_KEYS[0]].hero)) {
@@ -835,7 +860,7 @@ export class DuckFactory {
     parts.lid.material = this.lidMaterials[skinKey];
     const skin = SKINS[skinKey];
     bubbles.visible = skin.special ? ['ghost', 'berry', 'soda'].includes(skinKey) : finish === 'jelly' && !skin.stripes;
-    outline.geometry = geometries.body;
+    outline.geometry = geometries.outline;
     outline.visible = !skin.special && finish === 'toon';
     for (const [key, mesh] of Object.entries(accessories)) {
       const geometry = this.accessories[modelKey].hero[key];

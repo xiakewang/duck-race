@@ -461,9 +461,11 @@ export class Effects {
 
     // 特别皮肤尾流(选装界面里也播放，方便预览)；普通皮肤在大厅也散发微光水泡拖尾
     const { player, partner } = race;
-    for (const duck of [player, partner]) {
+    // 联机时附近带拖尾的对手也看得见(最多 6 只)
+    const trailing = race.net ? [player, ...race.ducks.filter((d) => d !== player && d.trail && Math.abs(d.s - race.view.s) < 20).slice(0, 6)] : [player, partner];
+    for (const duck of trailing) {
       if (!duck || (menu && duck !== player)) continue;
-      if (SKINS[duck.skin].special) emitTrail(this.particles, duck, trailKeyOf(duck), dt, time);
+      if (duck.trail || SKINS[duck.skin].special) emitTrail(this.particles, duck, trailKeyOf(duck), dt, time);
       else if (menu && Math.random() < dt * 8) {
         const sin = Math.sin(duck.heading);
         const cos = Math.cos(duck.heading);

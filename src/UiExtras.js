@@ -1,9 +1,9 @@
-// 菜单/HUD 新增控件：DIY 工坊面板、每日全球大漂流卡片、纯自然模式开关、批量起名、观赛栏、自动技能
-import { PLAYER, MODEL_OPTIONS, RACE } from './config.js';
+// 菜单/HUD 新增控件：DIY 工坊面板、观赛栏、自动技能
+import { PLAYER, MODEL_OPTIONS } from './config.js';
+import { canUseDiy } from './profile.js';
 import {
-  DIY, SLOTS, PROPORTIONS, BEAKS, FINISH_OPTIONS, PATTERNS, REWARDS, hasReward, setDiy, replaceDiy, saveDiy, shareCode, parseShareCode, compressImage
+  DIY, SLOTS, PROPORTIONS, BEAKS, FINISH_OPTIONS, PATTERNS, hasReward, setDiy, replaceDiy, saveDiy, shareCode, parseShareCode, compressImage
 } from './Diy.js';
-import { dailyStatus, localTimes, tzName, formatCountdown, cloudEnabled, myEntry } from './Daily.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...children) => {
@@ -13,13 +13,12 @@ const el = (tag, props = {}, ...children) => {
 };
 
 export class Extras {
-  constructor({ onLook, onNature, onNames, onAuto, onCam, onSpeed, onDaily, toast }) {
+  constructor({ onLook, onAuto, onCam, onSpeed, onSnapshot, onDiyLocked, toast }) {
     this.onLook = onLook;
     this.toast = toast;
+    this.onSnapshot = onSnapshot;
+    this.onDiyLocked = onDiyLocked;
     this.#buildDiy();
-    this.#buildMode(onNature, onNames);
-    this.#buildDaily(onDaily);
-    this.onNatureToggle = onNature;
 
     $('auto-skill').addEventListener('click', () => {
       const on = $('auto-skill').getAttribute('aria-pressed') !== 'true';
@@ -78,7 +77,7 @@ export class Extras {
     for (const [key, option] of Object.entries(spec.options)) {
       const label = typeof option === 'string' ? option : option.label;
       const locked = typeof option !== 'string' && option.locked && !hasReward(option.locked);
-      const node = el('option', { value: key, textContent: locked ? `🔒 ${label}(全服赛解锁)` : label, disabled: locked });
+      const node = el('option', { value: key, textContent: locked ? `🔒 ${label}` : label, disabled: locked });
       select.append(node);
     }
     select.value = DIY[slot];
@@ -152,10 +151,19 @@ export class Extras {
 
     // 存档与分享码
     const code = el('textarea', { placeholder: '分享码会显示/粘贴在这里' });
-    const save = el('button', { type: 'button', className: 'save', textContent: '💾 保存为“我的专属鸭”' });
+    const save = el('button', { type: 'button', className: 'save', textContent: canUseDiy() ? '💾 保存并出战' : '🔒 保存并出战' });
+    const snapshot = el('button', { type: 'button', textContent: '📸 拍照' });
+    snapshot.addEventListener('click', () => this.onSnapshot());
     const copy = el('button', { type: 'button', textContent: '复制分享码' });
     const load = el('button', { type: 'button', textContent: '导入分享码' });
-    save.addEventListener('click', () => this.toast(saveDiy() ? '已保存到“我的专属鸭”' : '浏览器不允许本地存储'));
+    save.addEventListener('click', () => {
+      if (!canUseDiy()) {
+        this.onDiyLocked();
+        return;
+      }
+      this.equip();
+      this.toast(saveDiy() ? '已保存，“我的专属鸭”准备出战' : '浏览器不允许本地存储');
+    });
     copy.addEventListener('click', async () => {
       code.value = shareCode();
       try {
@@ -178,81 +186,12 @@ export class Extras {
         this.toast('分享码无效');
       }
     });
-    section('我的专属鸭', el('div', { className: 'row' }, save, copy, load), code);
-    const locked = Object.entries(REWARDS).map(([k, r]) => `${hasReward(k) ? '✅' : '🔒'}${r.label}(${r.desc})`).join(' ');
-    panel.append(el('p', { className: 'note', textContent: `全服赛奖励：${locked}` }));
+    section('我的专属鸭', el('div', { className: 'row' }, save, snapshot, copy, load), code);
+    panel.append(el('p', { className: 'note', textContent: '捏鸭与拍照人人免费；出战需邀请 2 位好友或 DIY 卡密。冠军王冠、锦鲤流光按拥有情况解锁。' }));
   }
 
-  // 奖励解锁后刷新下拉
+  // 解锁状态变化后刷新下拉与按钮
   refreshDiy() {
     this.#buildDiy();
-  }
-
-  /* ---------------- 模式 / 起名 ---------------- */
-
-  #buildMode(onNature, onNames) {
-    const toggle = $('nature-toggle');
-    if (toggle) {
-      toggle.checked = PLAYER.nature;
-      toggle.addEventListener('change', () => onNature(toggle.checked));
-    }
-
-    const input = $('names-input');
-    const hint = $('names-hint');
-    const parse = () => input.value.split(/[\n,，、;；]+/).map((s) => s.trim().slice(0, 8)).filter(Boolean);
-    input.addEventListener('input', () => {
-      const list = parse();
-      if (!list.length) {
-        hint.textContent = '';
-        onNames([]);
-      } else if (list.length < 5 || list.length > 80) {
-        hint.textContent = `已识别 ${list.length} 个名字：需要 5~80 个才会生效`;
-        onNames([]);
-      } else {
-        hint.textContent = `已识别 ${list.length} 个名字，开局自动分配到小鸭头顶`;
-        onNames(list);
-      }
-    });
-  }
-
-  /* ---------------- 每日全球大漂流卡片 ---------------- */
-
-  #buildDaily({ join, go, sim }) {
-    this.daily = { join, go };
-    $('daily-join').addEventListener('click', () => join());
-    $('daily-go').addEventListener('click', () => go(false));
-    $('daily-sim').addEventListener('click', () => sim());
-    this.tickDaily();
-  }
-
-  // 每秒刷新倒计时、按钮状态
-  tickDaily() {
-    const status = dailyStatus();
-    const times = localTimes();
-    $('daily-date').textContent = `${status.raceKey.slice(0, 10)} UTC`;
-    $('daily-time').textContent = `每日 ${times.join(' / ')}(${tzName()} 当地时间) 准时开闸 · 3200 米长赛`;
-    const registered = Boolean(myEntry(status.raceKey));
-    const joinBtn = $('daily-join');
-    joinBtn.textContent = registered ? '已报名 ✓(点此更新)' : '报名参战';
-    const goBtn = $('daily-go');
-    if (status.open) {
-      $('daily-count').textContent = `今日赛事已开闸 · 下一场倒计时 ${formatCountdown(status.countdown)}`;
-      goBtn.disabled = false;
-      goBtn.textContent = '观看今日赛况与领奖';
-    } else {
-      $('daily-count').textContent = `距开闸 ${formatCountdown(status.countdown)}`;
-      goBtn.disabled = true;
-      goBtn.textContent = '尚未开闸';
-    }
-    $('daily-note').textContent = cloudEnabled
-      ? '云端报名池已连接'
-      : `未配置云端：使用本地全服模拟池(${RACE.duckCount} 只种子选手)`;
-
-    const pillTimer = $('daily-pill-timer');
-    if (pillTimer) pillTimer.textContent = status.open ? '已开闸 · 领奖' : formatCountdown(status.countdown);
-    const pill = $('daily-pill');
-    if (pill) pill.dataset.open = status.open ? '1' : '0';
-    const pillBadge = $('daily-pill-badge');
-    if (pillBadge) pillBadge.hidden = !registered;
   }
 }
