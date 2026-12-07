@@ -46,7 +46,16 @@ export default defineConfig({
   // host: 允许手机通过局域网访问；allowedHosts: 允许内网穿透域名访问
   server: { host: true, allowedHosts: true },
   build: {
+    target: 'es2020', // 兼容 iOS Safari 14+ / 国内主流内核
     chunkSizeWarningLimit: 800,
-    rollupOptions: { input: 'index.html' }
+    rollupOptions: {
+      input: 'index.html',
+      output: {
+        // three 单独拆成 three-vendor：业务代码改动不会让引擎缓存失效，也降低单文件体积
+        manualChunks(id) {
+          if (id.includes('node_modules/three')) return 'three-vendor';
+        }
+      }
+    }
   }
 });

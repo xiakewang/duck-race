@@ -9,11 +9,55 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🦆</text></svg>" />
   <title>3D 小黄鸭河道漂流赛</title>
+  <script>
+    // 加载页：真实进度 + 报错捕获(必须最先执行：脚本加载失败/WebGL 报错时直接在加载页显示具体原因，不再无限卡死)
+    (function () {
+      var failed = false;
+      function $(id) { return document.getElementById(id); }
+      window.__setLoad = function (pct, text) {
+        if (failed) return;
+        var p = Math.max(0, Math.min(100, Math.round(pct)));
+        if ($('loading-pct')) $('loading-pct').textContent = p + '%';
+        var bar = $('loading-bar');
+        if (bar && bar.firstElementChild) bar.firstElementChild.style.width = p + '%';
+        if (text && $('loading-text')) $('loading-text').textContent = text;
+      };
+      window.__loadDone = function () {
+        var el = $('loading');
+        if (el && el.parentNode) el.parentNode.removeChild(el);
+      };
+      window.__loadFail = function (err) {
+        var el = $('loading');
+        if (!el) return; // 已进入游戏：交给控制台，不打断对局
+        failed = true;
+        var msg = err && (err.stack || err.message) ? (err.message || String(err)) : String(err);
+        if (err && err.target && err.target.src) msg = '资源加载失败：' + err.target.src;
+        if ($('loading-text')) $('loading-text').textContent = '加载出错了';
+        if ($('loading-error')) { $('loading-error').hidden = false; $('loading-error').textContent = msg; }
+        el.classList.add('failed');
+      };
+      window.onerror = function (message, source, line, col, error) {
+        window.__loadFail(error || (message + (source ? ' @ ' + source + ':' + line : '')));
+      };
+      window.addEventListener('unhandledrejection', function (e) { window.__loadFail(e.reason || '未知的异步错误'); });
+      // 脚本/样式/模型等资源 404 或被拦截：error 事件不冒泡，用捕获阶段监听
+      window.addEventListener('error', function (e) {
+        if (e.target && e.target !== window && (e.target.src || e.target.href)) window.__loadFail(e);
+      }, true);
+    })();
+  </script>
   <link rel="stylesheet" href="/src/style.css" />
 </head>
 <body data-mode="menu">
   <div id="app"></div>
-  <div id="loading" role="status">鸭子下水中…</div>
+  <div id="loading" role="status">
+    <div class="load-card">
+      <div id="loading-text">鸭子下水中…</div>
+      <div id="loading-pct">0%</div>
+      <div id="loading-bar" aria-hidden="true"><i></i></div>
+      <pre id="loading-error" hidden></pre>
+    </div>
+  </div>
   <div id="speedlines" aria-hidden="true"></div>
   <div id="flash" aria-hidden="true"></div>
   <div id="ink" aria-hidden="true"></div>

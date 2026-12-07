@@ -452,21 +452,32 @@ function build(geometry, config) {
   return { full, lite, anchors: measure(geometry, eyes, probe), whiteEyes: Boolean(config.whiteEyes) };
 }
 
+// onProgress(fraction 0~1, done, total)：按各文件已下载字节数汇总的真实进度
 export async function loadDuckModels(onProgress = () => {}) {
   const loader = new GLTFLoader();
   let done = 0;
+  const ratios = new Array(MODEL_KEYS.length).fill(0);
+  const report = () => onProgress(ratios.reduce((a, b) => a + b, 0) / ratios.length, done, MODEL_KEYS.length);
   const [sources] = await Promise.all([
     Promise.all(
-      MODEL_KEYS.map(async (key) => {
+      MODEL_KEYS.map(async (key, index) => {
         const url = `${import.meta.env.BASE_URL}models/${MODELS[key].file}`;
-        const gltf = await loader.loadAsync(url);
+        const gltf = await loader.loadAsync(url, (e) => {
+          // 没有 Content-Length(部分静态托管开了压缩)时 total 为 0：只在解析完成后一次性记满
+          if (e.lengthComputable && e.total > 0) {
+            ratios[index] = Math.min(0.95, e.loaded / e.total);
+            report();
+          }
+        });
         gltf.scene.updateMatrixWorld(true);
         let found = null;
         gltf.scene.traverse((node) => {
           if (node.isMesh && !found) found = node.geometry.clone().applyMatrix4(node.matrixWorld);
         });
         if (!found) throw new Error(`${MODELS[key].file} 里没有网格`);
-        onProgress(++done, MODEL_KEYS.length);
+        ratios[index] = 1;
+        done++;
+        report();
         return found;
       })
     ),

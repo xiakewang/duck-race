@@ -16,6 +16,12 @@ body { background: #a9e1ff; color: var(--ink); font-family: system-ui, "PingFang
 canvas { display: block; }
 svg { display: inline-block; flex-shrink: 0; max-width: 100%; vertical-align: middle; }
 
+#loading .load-card { width: min(320px, 86vw); display: flex; flex-direction: column; align-items: center; gap: 10px; }
+#loading-pct { font-size: 28px; font-weight: 900; color: #17324d; font-variant-numeric: tabular-nums; }
+#loading-bar { width: 100%; height: 10px; border-radius: 6px; background: rgba(255, 255, 255, 0.7); overflow: hidden; }
+#loading-bar i { display: block; height: 100%; width: 0; border-radius: 6px; background: linear-gradient(90deg, #ffd21f, #ff9a2e); transition: width 0.2s ease; }
+#loading-error { max-width: 100%; margin: 4px 0 0; padding: 10px 12px; border-radius: 10px; background: rgba(255, 255, 255, 0.85); color: #c92a49; font-size: 12px; font-weight: 700; text-align: left; white-space: pre-wrap; word-break: break-all; }
+#loading.failed #loading-bar i { background: #e03131; }
 #loading { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; padding: 24px; text-align: center; font-size: 18px; font-weight: 800; background: #a9e1ff; }
 #hud { position: fixed; inset: 0; pointer-events: none; z-index: 10; }
 button { font: inherit; color: inherit; cursor: pointer; border: 0; pointer-events: auto; }

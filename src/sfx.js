@@ -8,11 +8,36 @@ try {
   muted = false;
 }
 
-function audio() {
-  if (muted) return null;
+// iOS Safari 只允许在用户手势里创建/恢复 AudioContext：首次触摸/点击之前绝不初始化，所有操作包 try-catch
+let gestured = false;
+const GESTURES = ['touchstart', 'touchend', 'pointerdown', 'click', 'keydown'];
+
+function resumeSafely() {
+  try {
+    const result = ctx.resume?.();
+    result?.catch?.(() => {});
+  } catch {
+    // 恢复失败(仍被系统挂起)：下次手势再试
+  }
+}
+
+function unlock() {
+  gestured = true;
   try {
     ctx ??= new (window.AudioContext || window.webkitAudioContext)();
-    if (ctx.state === 'suspended') ctx.resume();
+    if (ctx.state !== 'running') resumeSafely();
+    else for (const type of GESTURES) removeEventListener(type, unlock, true); // 已解锁，不再监听
+  } catch {
+    ctx = null; // 不支持 WebAudio：静音降级，不影响游戏
+  }
+}
+for (const type of GESTURES) addEventListener(type, unlock, { capture: true, passive: true });
+
+function audio() {
+  if (muted || !gestured) return null;
+  try {
+    ctx ??= new (window.AudioContext || window.webkitAudioContext)();
+    if (ctx.state === 'suspended') resumeSafely();
     return ctx;
   } catch {
     return null;
@@ -32,8 +57,8 @@ export function setMuted(value) {
   }
   if (!ctx) return muted;
   try {
-    if (muted && ctx.state === 'running') ctx.suspend();
-    else if (!muted && ctx.state === 'suspended') ctx.resume();
+    if (muted && ctx.state === 'running') ctx.suspend()?.catch?.(() => {});
+    else if (!muted && ctx.state === 'suspended') resumeSafely();
   } catch {
     // 忽略状态切换异常
   }
