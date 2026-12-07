@@ -1,9 +1,10 @@
 // 玩家档案(纯逻辑，不碰 DOM)：本地免费进度 + 服务器权益缓存、签到、日常、成就、集色礼盒、焕新券。
 // 付费/邀请/大漂流权益以服务器为准(ent 只是缓存)；免费进度存 localStorage，注册后同步到账号。
 import {
-  STARTER_COLORS, BASE_COLORS, CHECKIN, DAILY_POOL, DAILY_TASKS, ACHIEVEMENTS, FREE_SKINS, INVITE, INVITE_GIFT, PAID_SKINS, EXCLUSIVE,
-  parseRef, labelOf, exchangeable
+  STARTER_COLORS, BASE_COLORS, CHECKIN, DAILY_POOL, DAILY_TASKS, ACHIEVEMENTS, FREE_SKINS,
+  parseRef, labelOf, exchangeable, entitled
 } from './catalog.js';
+import { DRIFT_REWARD, TEMP_HOURS } from './net/rank.js';
 
 const KEY = 'duck-profile';
 
@@ -45,10 +46,9 @@ const blankProgress = () => ({
   daily: { date: '', stats: {}, claimed: {} },
   stats: {},
   claimed: {},
-  colorBox: 0, // 0 未集齐 / 1 待开启 / 2 已开启
-  inviteGift: false
+  colorBox: 0 // 0 未集齐 / 1 待开启 / 2 已开启
 });
-export const blankEnt = () => ({ vouchers: 0, paid: [], diy: false, exclusive: [], invites: 0, nickname: '', inviteCode: '', registered: false, invitedBy: false });
+export const blankEnt = () => ({ vouchers: 0, paid: [], diy: false, exclusive: [], temp: {}, total: 0, hall: false, invites: 0, uid: '', nickname: '', inviteCode: '', hasPassword: false, invitedBy: false });
 
 function createState(saved) {
   const progress = { ...blankProgress(), ...saved?.progress };
@@ -75,17 +75,9 @@ export function save() {
 
 /* ---------------------------------------------------------------- 拥有判定 */
 
-export function owns(ref) {
-  const { kind, id } = parseRef(ref);
-  const { ent, progress } = state;
-  if (ref === 'skin:diy') return canUseDiy();
-  if (ref === 'skin:porcelain') return ent.invites >= INVITE.porcelain;
-  if (kind === 'skin' && PAID_SKINS.includes(id)) return ent.paid.includes(id);
-  if (EXCLUSIVE.includes(ref)) return ent.exclusive.includes(ref);
-  return Boolean(progress.owned[ref]);
-}
+export const owns = (ref) => entitled(ref, state.ent) ?? Boolean(state.progress.owned[ref]);
 
-export const canUseDiy = () => state.ent.diy || state.ent.invites >= INVITE.diy;
+export const canUseDiy = () => entitled('skin:diy', state.ent);
 export const lockedColors = () => BASE_COLORS.filter((id) => !owns(`color:${id}`));
 export const colorCount = () => BASE_COLORS.length - lockedColors().length;
 
@@ -212,37 +204,50 @@ export function openColorBox(rnd = Math.random) {
   return result;
 }
 
-export function claimInviteGift() {
-  if (!state.ent.invitedBy || state.progress.inviteGift) return null;
-  state.progress.inviteGift = true;
-  state.progress.refreshTickets += INVITE_GIFT.refreshTickets;
-  const color = [];
-  for (let i = 0; i < INVITE_GIFT.colorTickets; i++) color.push(giveColorTicket().text);
-  save();
-  return { text: `新人礼：${color.join('、')}、潮流焕新券 +${INVITE_GIFT.refreshTickets}` };
-}
-
-// 全球大漂流的「本地部分」奖励(券和专属外观由服务器直接记到权益里)
-export function applyRaceReward({ top, finisher }, rnd = Math.random) {
+// 服务器排队下发的奖励(券与权益已经记在账号上，这里发本地部分并生成唯一一份提示文案)
+export function applyReward(entry, rnd = Math.random) {
   const out = [];
-  if (top) out.push(giveRandom(Object.keys(allAccessoryRefs()), '配饰已集齐', rnd));
-  if (finisher) {
-    const colors = lockedColors().map((id) => `color:${id}`);
-    out.push(colors.length ? giveRandom(colors, '', rnd) : giveRandom(DAILY_POOL, '配色与基础配饰已集齐', rnd));
+  const tickets = (n) => (state.progress.refreshTickets += n);
+  if (entry.kind === 'drift') {
+    if (entry.finisher) {
+      const colors = lockedColors().map((id) => `color:${id}`);
+      out.push(giveRandom(colors, '基础配色已集齐', rnd).text);
+    }
+    if (entry.top) {
+      tickets(DRIFT_REWARD.topRefresh);
+      out.push(`🍀 大漂流前 10%：潮流焕新券 +${DRIFT_REWARD.topRefresh}`, giveRandom(baseAccessories(), '基础配饰已集齐', rnd).text);
+    }
+    if (entry.champion) {
+      tickets(DRIFT_REWARD.championRefresh);
+      out.push(`👑 今日锦鲤冠军：全球锦鲤皇冠 · 潮流焕新券 +${DRIFT_REWARD.championRefresh}`);
+    }
+  } else if (entry.kind === 'daily') {
+    tickets(entry.refresh);
+    const got = [];
+    if (entry.vouchers) got.push(`限定皮肤自选券 +${entry.vouchers}`);
+    if (entry.refresh) got.push(`潮流焕新券 +${entry.refresh}`);
+    for (const ref of entry.temp) got.push(`【${labelOf(ref)}】限时 ${TEMP_HOURS} 小时`);
+    out.push(`🏆 积分日榜第 ${entry.rank} 名：${got.join('、')}`);
+  } else if (entry.kind === 'invitee') {
+    tickets(entry.refresh);
+    out.push(`🎀 邀请码绑定成功：潮流焕新券 +${entry.refresh}`);
+  } else if (entry.kind === 'inviter') {
+    if (entry.skin) out.push('🛰️ 好友填写了你的邀请码：解锁【双子星航鸭】');
+    else {
+      tickets(entry.refresh);
+      out.push(`🎀 又有好友填写了你的邀请码：潮流焕新券 +${entry.refresh}`);
+    }
   }
   save();
   return out;
 }
 
-// 前 1% 奖励的随机配饰池：全部免费配饰与拖尾
-function allAccessoryRefs() {
-  const refs = [...DAILY_POOL, ...CHECKIN, ...ACHIEVEMENTS.map((a) => a.reward)].filter((r) => r.startsWith('acc:') || r.startsWith('trail:'));
-  return Object.fromEntries(refs.map((r) => [r, 1]));
-}
+// 大漂流前 10% 的随机配饰池：全部免费配饰
+const baseAccessories = () => [...new Set([...DAILY_POOL, ...CHECKIN, ...ACHIEVEMENTS.map((a) => a.reward)])].filter((r) => r.startsWith('acc:'));
 
 export function hasClaimable(now = new Date()) {
   return !checkinStatus(now).done || dailyList().some((t) => t.done && !t.claimed) || achievementList().some((a) => a.done && !a.claimed) ||
-    state.progress.colorBox === 1 || (state.ent.invitedBy && !state.progress.inviteGift);
+    state.progress.colorBox === 1;
 }
 
 /* ---------------------------------------------------------------- 账号同步 */
@@ -255,7 +260,6 @@ export function mergeProgress(remote) {
   for (const key of ['colorTickets', 'refreshTickets', 'colorBox']) p[key] = Math.max(p[key], Number(remote[key]) || 0);
   for (const [k, v] of Object.entries(remote.stats ?? {})) p.stats[k] = Math.max(p.stats[k] ?? 0, v);
   Object.assign(p.claimed, remote.claimed);
-  p.inviteGift ||= Boolean(remote.inviteGift);
   if ((remote.checkin?.last ?? '') > p.checkin.last) p.checkin = remote.checkin;
   if (remote.daily?.date === dayKey()) {
     const daily = today();

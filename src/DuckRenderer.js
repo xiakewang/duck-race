@@ -1,5 +1,6 @@
 // 鸭群渲染：玩家、CP 搭子 + 镜头附近几只用高模单体(MeshPhysical，特别皮肤只出现在这里)；
 // 其余按 造型 × 轻量材质 实例化，颜色走 instanceColor
+import { t } from './i18n/locales.ts';
 import { gfx } from './gfx.js';
 import { proportionOf } from './Diy.js';
 import * as THREE from 'three';
@@ -71,7 +72,7 @@ function makeLabel(duck) {
     }
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(duck.name, width / 2, 28);
+    ctx.fillText(t(duck.name), width / 2, 28);
   }, { depthTest: !special, order: duck.isPlayer ? 31 : special ? 20 : 10 });
   // 路人(前 3 名 / 宿敌)只留极淡小字
   if (!special) sprite.material.opacity = 0.55;
@@ -358,7 +359,7 @@ export class DuckRenderer {
         const dz = duck.position.z - menuFocus.z;
         if (dx * dx + dz * dz < 36) continue;
       }
-      // 雾的终点是 118 m：更远的鸭根本看不见，不进入渲染
+      // 超过剔除距离的鸭已经被雾吃得差不多了，不进入渲染
       if (duck.position.distanceToSquared(camera.position) > CULL_RANGE * CULL_RANGE) continue;
       this.sphere.center.copy(duck.position).y += 0.8;
       this.sphere.radius = 1.6 * duck.size * V;
@@ -377,7 +378,7 @@ export class DuckRenderer {
     let heroIndex = 0;
     let heroLabel = null;
     this.nearby.length = 0;
-    const player = ducks.find((d) => d.isPlayer);
+    const player = ducks.find((d) => d.isPlayer); // 观赛镜头下自己的鸭可能被剔出列表，所以下面都按可空处理
 
     for (const { duck } of this.visible) {
       // 尾流：只跟航向走，不随打转旋转
@@ -442,7 +443,7 @@ export class DuckRenderer {
 
       // 手机：只给玩家、前 3 名、玩家 45 m 内的鸭子建昵称牌，其余一律不建、不更新
       // 路人 AI 一律不显示昵称：只保留前 3 名与宿敌的极淡小字，免得满屏文字遮挡
-      const top3 = duck.rank <= 3 || duck.id === player.nemesisId;
+      const top3 = duck.rank <= 3 || duck.id === player?.nemesisId;
       if (!(duck.isPlayer || duck.isPartner) && !top3) continue;
       let label = this.labels[duck.id];
       if (!label) {
@@ -463,7 +464,7 @@ export class DuckRenderer {
       if (duck.isPlayer || duck.isPartner) {
         label.visible = !menuFocus;
         if (duck.isPlayer) heroLabel = label;
-      } else if (!menuFocus && duck.s > player.s - 3 && duck.position.distanceToSquared(player.position) > 6) {
+      } else if (!menuFocus && player && duck.s > player.s - 3 && duck.position.distanceToSquared(player.position) > 6) {
         // 贴着玩家的鸭不显示昵称，免得盖住自己
         const d = camera.position.distanceToSquared(duck.position);
         if (top3) this.nearby.push({ label, d: 0 });

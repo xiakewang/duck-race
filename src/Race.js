@@ -1,7 +1,7 @@
 // 比赛逻辑(纯模拟，不碰渲染)：水流、涌浪、追赶、操控与漂移、机关、水怪与水柱、道具、碰撞打转、CP 羁绊、排名
 import { random, unseedRandom } from './rng.js';
 import * as THREE from 'three';
-import { MONSTER, RACE, COURSE, PLAYER, SKINS, SKILLS, SPIN, ITEMS, DRIFT, HANDLING, COUPLE, RUBBER_BAND, SWAP, RAMP, AI_SKIN_WEIGHTS, AI_FINISH_WEIGHTS, AI_ACCESSORY_CHANCE, ACCESSORIES, MODEL_OPTIONS, CLASSIC, isClassic } from './config.js';
+import { MONSTER, RACE, COURSE, PLAYER, SKINS, SKILLS, SPIN, ITEMS, DRIFT, HANDLING, COUPLE, RUBBER_BAND, SWAP, RAMP, AI_SKIN_WEIGHTS, AI_FINISH_WEIGHTS, AI_ACCESSORY_CHANCE, ACCESSORIES, MODEL_OPTIONS, CLASSIC, isClassic, BRAWL_COOLDOWN } from './config.js';
 import { JellySpring } from './Spring.js';
 import { getWaveHeight, surgeAt } from './Track.js';
 import { randomNames } from './names.js';
@@ -98,6 +98,7 @@ export function makeDuck(fields) {
     spinTurns: 1,
     spinDir: 1,
     immune: 0,
+    shield: 0, // 泡泡护盾剩余秒数：免疫道具、撞击与触手
     faceT: 0,
     faceModel: null,
     swirl: 0,
@@ -282,7 +283,7 @@ export class Race {
   }
 
   #pickTarget(duck, key) {
-    const ok = (d) => d !== duck && !d.finishRank && !d.captive && d.stunt <= 0 && !this.#friend(duck, d);
+    const ok = (d) => d !== duck && !d.finishRank && !d.captive && d.stunt <= 0 && d.shield <= 0 && !this.#friend(duck, d);
     const dist = (d) => Math.hypot(d.s - duck.s, d.l - duck.l);
     if (key === 'bait') {
       const first = this.ranking.find((d) => !d.finishRank);
@@ -434,7 +435,7 @@ export class Race {
       duck.bombFrom = null;
       let hits = 0;
       for (const d of this.ducks) {
-        if (d.finishRank || d.captive || d.giant > 0) continue;
+        if (d.finishRank || d.captive || d.giant > 0 || d.shield > 0) continue;
         const ds = d.s - duck.s;
         const dl = d.l - duck.l;
         const dist = Math.hypot(ds, dl);
@@ -571,6 +572,7 @@ export class Race {
       duck.spring.update(dt);
       duck.spinT = Math.max(0, duck.spinT - dt);
       duck.immune = Math.max(0, duck.immune - dt);
+      duck.shield = Math.max(0, duck.shield - dt);
       duck.dash = Math.max(0, duck.dash - dt);
       duck.size = damp(duck.size, duck.giant > 0 ? ITEMS.giant.scale : 1, 7, dt);
       if (duck.faceT > 0 && (duck.faceT -= dt) <= 0) duck.faceModel = null; // 恢复原造型
@@ -688,7 +690,7 @@ export class Race {
     if (duck.finishRank) target = Math.max(0, Math.min(6, (this.track.length - 8 - duck.s) * 0.2));
 
     // 紫色残留区黏液减速：巨无霸/腾空免疫；进入迅速陷入，驶出后约 0.35 s 平滑恢复
-    const mired = duck.giant <= 0 && duck.lift <= 0.05 && duck.hop <= 0 && !duck.finishRank && this.hazards.inSlime(duck);
+    const mired = duck.giant <= 0 && duck.shield <= 0 && duck.lift <= 0.05 && duck.hop <= 0 && !duck.finishRank && this.hazards.inSlime(duck);
     duck.slimeK = mired ? damp(duck.slimeK, 1, 12, dt) : damp(duck.slimeK, 0, 12, dt); // 约 0.25 s 过渡
     if (duck.slimeK < 0.01) duck.slimeK = 0;
     target *= 1 - MONSTER.slimeSlow * duck.slimeK;
@@ -930,7 +932,7 @@ export class Race {
   }
 
   #canSpin(duck) {
-    return duck.spinT <= 0 && duck.immune <= 0 && !duck.finishRank && duck.giant <= 0 && duck.nitro <= 0 && !duck.captive && duck.hop <= 0 && duck.stunt <= 0;
+    return duck.spinT <= 0 && duck.immune <= 0 && duck.shield <= 0 && !duck.finishRank && duck.giant <= 0 && duck.nitro <= 0 && !duck.captive && duck.hop <= 0 && duck.stunt <= 0;
   }
 
   // 决定这次接触是否要打转。返回 true 表示已处理
@@ -1151,6 +1153,7 @@ export class Race {
     const auto = this.nature;
     const weights = {
       nitro: 1, zap: 1,
+      shield: 0.5 + 0.5 * lead,
       soap: 0.8 + 0.6 * lead,
       shockwave: 0.6 + 0.6 * lead,
       giant: 0.35 + 1.9 * behind,
@@ -1205,7 +1208,11 @@ export class Race {
       this.events.push({ type: 'swapStart', a: duck, b: target });
     }
     duck.item = null;
-    if (key === 'giant') {
+    if (key === 'shield') {
+      duck.shield = ITEMS.shield.duration;
+      duck.slow = duck.frozen = 0;
+      this.wobble(duck, 2);
+    } else if (key === 'giant') {
       duck.giant = ITEMS.giant.duration;
       duck.giantHits = 0;
       duck.frozen = 0;
@@ -1237,7 +1244,7 @@ export class Race {
     } else if (key === 'freeze') {
       const frozen = [];
       for (const d of this.ducks) {
-        if (d === duck || d.finishRank || d.giant > 0 || d.captive || d.stunt > 0 || this.#friend(duck, d)) continue;
+        if (d === duck || d.finishRank || d.giant > 0 || d.shield > 0 || d.captive || d.stunt > 0 || this.#friend(duck, d)) continue;
         if (Math.hypot(d.s - duck.s, d.l - duck.l) > ITEMS.freeze.radius) continue;
         d.frozen = ITEMS.freeze.duration;
         d.turbo = d.nitro = d.boost = d.kick = 0;
@@ -1264,7 +1271,7 @@ export class Race {
       this.events.push({ type: 'hook', from: duck, target: aim });
     } else if (key === 'zap') {
       const targets = this.ducks
-        .filter((d) => d !== duck && !d.finishRank && d.giant <= 0 && d.s > duck.s && d.s - duck.s < ITEMS.zap.range)
+        .filter((d) => d !== duck && !d.finishRank && d.giant <= 0 && d.shield <= 0 && d.s > duck.s && d.s - duck.s < ITEMS.zap.range)
         .filter((d) => !((duck.isPlayer && d.isPartner) || (duck.isPartner && d.isPlayer)))
         .sort((a, b) => Math.hypot(a.s - duck.s, a.l - duck.l) - Math.hypot(b.s - duck.s, b.l - duck.l))
         .slice(0, ITEMS.zap.targets);
@@ -1286,7 +1293,7 @@ export class Race {
 
   // 整蛊墨汁弹：自己在前三 → 打最近的前/后对手；否则打前三名里最近的一只
   #useInk(duck) {
-    const rivals = this.ranking.filter((d) => d !== duck && !d.finishRank && !d.captive && !((duck.isPlayer && d.isPartner) || (duck.isPartner && d.isPlayer)));
+    const rivals = this.ranking.filter((d) => d !== duck && !d.finishRank && !d.captive && d.shield <= 0 && !((duck.isPlayer && d.isPartner) || (duck.isPartner && d.isPlayer)));
     const near = (d) => Math.hypot(d.s - duck.s, d.l - duck.l);
     const pool = duck.rank <= ITEMS.ink.rank ? rivals.filter((d) => Math.abs(d.s - duck.s) < 100) : rivals.filter((d) => d.rank <= ITEMS.ink.rank);
     const target = pool.sort((a, b) => near(a) - near(b))[0];
@@ -1316,7 +1323,7 @@ export class Race {
     const { radius, push, stun } = ITEMS.shockwave;
     let hits = 0;
     for (const d of this.ducks) {
-      if (d === duck || d.finishRank || d.giant > 0 || d.captive || (duck.isPlayer && d.isPartner) || (duck.isPartner && d.isPlayer)) continue;
+      if (d === duck || d.finishRank || d.giant > 0 || d.shield > 0 || d.captive || (duck.isPlayer && d.isPartner) || (duck.isPartner && d.isPlayer)) continue;
       const ds = d.s - duck.s;
       const dl = d.l - duck.l;
       const dist = Math.hypot(ds, dl);
@@ -1345,7 +1352,7 @@ export class Race {
     const index = order.indexOf(user);
     if (index < 0 || user.captive) return null;
     // 刚换过位的鸭子有 SWAP.protect 秒保护，不会被连续换(只作用于目标鸭，与使用者的道具栏无关)
-    const usable = (d) => d !== user && !d.captive && d.immune <= 0 && !this.swaps.some((s) => s.a === d || s.b === d) &&
+    const usable = (d) => d !== user && !d.captive && d.immune <= 0 && d.shield <= 0 && !this.swaps.some((s) => s.a === d || s.b === d) &&
       !((user.isPlayer && d.isPartner) || (user.isPartner && d.isPlayer));
     const rank = user.rank;
     // 自动场里前 3 名发动换位：只和后 20 名互换(大冤种节目效果)
@@ -1445,11 +1452,17 @@ export class Race {
     return this.running && this.cooldowns[key] <= 0 && !this.player.finishRank;
   }
 
+  // 技能满冷却：大乱斗(单机与联机)更短
+  cooldownMax(key) {
+    if (this.net) return key === 'turbo' ? this.net.rules.turboCooldown : SKILLS[key].cooldown;
+    return SKILLS[key].cooldown * (this.classic ? 1 : BRAWL_COOLDOWN);
+  }
+
   useTurbo() {
     if (this.net) return this.net.turbo();
     if (!this.#ready('turbo')) return false;
     const p = this.player;
-    this.cooldowns.turbo = SKILLS.turbo.cooldown;
+    this.cooldowns.turbo = this.cooldownMax('turbo');
     p.turbo = SKILLS.turbo.duration;
     p.dash = 0.35;
     this.wobble(p, 2);
@@ -1460,11 +1473,11 @@ export class Race {
   useShock() {
     if (this.net || !this.#ready('shock')) return -1;
     const p = this.player;
-    this.cooldowns.shock = SKILLS.shock.cooldown;
+    this.cooldowns.shock = this.cooldownMax('shock');
     const { radius, push } = SKILLS.shock;
     let hits = 0;
     for (const d of this.ducks) {
-      if (d === p || d.isPartner || d.finishRank || d.giant > 0) continue;
+      if (d === p || d.isPartner || d.finishRank || d.giant > 0 || d.shield > 0) continue;
       const ds = d.s - p.s;
       const dl = d.l - p.l;
       const dist = Math.hypot(ds, dl);

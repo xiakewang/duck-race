@@ -1,13 +1,14 @@
-// 全局单例：账号与游客档案、邀请、卡密、自选券、大漂流奖励、房间码
+// 全局单例：账号与游客档案、邀请、卡密、自选券、积分排行榜、大漂流奖励、房间码
 import { DurableObject } from 'cloudflare:workers';
-import { PACKS, PAID_SKINS, INVITE } from '../../src/catalog.js';
+import { PACKS, PAID_SKINS, INVITE, CODE_ALPHABET, TEMP_REFS } from '../../src/catalog.js';
+import { RANKED, HALL, DRIFT_REWARD, TEMP_HOURS, dailyReward, serverDay, nextServerMidnight } from '../../src/net/rank.js';
 import { cleanName } from '../../src/net/protocol.js';
 
-const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // 去掉易混的 0 O 1 I
+const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // 卡密与会话令牌
 const random = (n, alphabet = ALPHABET) => [...crypto.getRandomValues(new Uint8Array(n))].map((b) => alphabet[b % alphabet.length]).join('');
 const hex = (bytes) => [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, '0')).join('');
-const utcDay = () => new Date().toISOString().slice(0, 10);
 const fail = (error) => ({ error });
+const DEVICE = /^[A-Za-z0-9-]{16,64}$/;
 
 async function hashPassword(password, salt) {
   const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
@@ -15,9 +16,12 @@ async function hashPassword(password, salt) {
   return hex(bits);
 }
 
-export const entOf = (p) => ({
-  vouchers: p.vouchers, paid: p.paid, diy: p.diy, exclusive: p.exclusive, invites: p.invites, nickname: p.nickname,
-  inviteCode: p.inviteCode, registered: Boolean(p.hash), invitedBy: Boolean(p.invitedBy)
+// 只存 IP 的摘要，用来识别自己刷自己
+const hashIp = async (ip) => hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`duckdrift:${ip}`))).slice(0, 16);
+
+const blank = (pid) => ({
+  pid, uid: '', nickname: '', hash: '', salt: '', inviteCode: '', invites: 0, invitedBy: '', vouchers: 0, paid: [], diy: false,
+  exclusive: [], temp: {}, total: 0, day: { date: '', points: 0 }, progress: null, pending: [], daily: {}, devices: [], ip: '', invitees: []
 });
 
 export class Hub extends DurableObject {
@@ -25,6 +29,7 @@ export class Hub extends DurableObject {
     super(ctx, env);
     this.store = ctx.storage;
     this.hits = new Map(); // 简易限流(内存即可)
+    this.settledDay = '';
   }
 
   #limited(key, max, windowMs) {
@@ -36,10 +41,14 @@ export class Hub extends DurableObject {
     return list.length > max;
   }
 
+  async #load(pid) {
+    const p = pid && (await this.store.get(`p:${pid}`));
+    return p ? { ...blank(pid), ...p } : null; // 老档案补齐新字段
+  }
+
   async #byToken(token) {
     if (typeof token !== 'string' || !token) return null;
-    const pid = await this.store.get(`t:${token}`);
-    return pid ? ((await this.store.get(`p:${pid}`)) ?? null) : null;
+    return this.#load(await this.store.get(`t:${token}`));
   }
 
   #put(p) {
@@ -52,65 +61,126 @@ export class Hub extends DurableObject {
     return token;
   }
 
-  // 打开游戏时调用：没有有效 token 就建一个游客档案；顺带领走离线时的大漂流奖励
-  async session(token, ip) {
+  async #ensureCode(p) {
+    if (p.inviteCode) return;
+    do p.inviteCode = random(6, CODE_ALPHABET);
+    while (await this.store.get(`i:${p.inviteCode}`));
+    await this.store.put(`i:${p.inviteCode}`, p.pid);
+  }
+
+  // 全局唯一的 6 位数字 UID：玩家看到和登录用的账号号码，一经分配不变(pid 是内部存储键，二者一一对应)
+  async #ensureUid(p, nickname) {
+    if (!p.uid) {
+      do p.uid = `${1 + (crypto.getRandomValues(new Uint32Array(1))[0] % 9)}${random(5, '0123456789')}`;
+      while (await this.store.get(`u:${p.uid}`));
+      await this.store.put(`u:${p.uid}`, p.pid);
+    }
+    // 昵称只用于显示，允许重名
+    if (!p.nickname) p.nickname = String(nickname ?? '').trim() ? cleanName(nickname) : `鸭友${p.uid.slice(-4)}`;
+  }
+
+  async #ent(p) {
+    const now = Date.now();
+    const board = (await this.store.get('board:total')) ?? [];
+    return {
+      vouchers: p.vouchers, paid: p.paid, diy: p.diy, exclusive: p.exclusive, invites: p.invites, uid: p.uid, nickname: p.nickname,
+      inviteCode: p.inviteCode, hasPassword: Boolean(p.hash), invitedBy: Boolean(p.invitedBy), total: p.total,
+      temp: Object.fromEntries(Object.entries(p.temp).filter(([ref, until]) => TEMP_REFS.includes(ref) && until > now)),
+      hall: board.slice(0, HALL).some((row) => row.pid === p.pid)
+    };
+  }
+
+  async #remember(p, device, ip) {
+    p.ip = await hashIp(ip);
+    if (DEVICE.test(device ?? '') && !p.devices.includes(device)) p.devices = [...p.devices, device].slice(-5);
+  }
+
+  // 打开游戏时调用：没有有效 token 就建一个游客档案；顺带领走离线时排队的奖励
+  async session(token, device, ip, nickname) {
+    await this.#settle();
     let p = await this.#byToken(token);
     if (!p) {
       if (this.#limited(`guest:${ip}`, 300, 3600e3)) return fail('请求过于频繁');
-      p = { pid: random(16), nickname: '', hash: '', salt: '', inviteCode: '', invites: 0, invitedBy: '', vouchers: 0, paid: [], diy: false, exclusive: [], progress: null, pending: [], daily: {} };
-      await this.#put(p);
+      p = blank(random(16));
       token = await this.#issue(p.pid);
     }
+    await this.#ensureUid(p, nickname);
+    await this.#ensureCode(p);
+    await this.#remember(p, device, ip);
     const pending = p.pending;
-    if (pending.length) {
-      p.pending = [];
-      await this.#put(p);
-    }
-    return { token, ent: entOf(p), progress: p.progress, pending };
+    p.pending = [];
+    await this.#put(p);
+    return { token, ent: await this.#ent(p), progress: p.progress, pending };
   }
 
-  async register(token, nickname, password, progress, ip) {
+  async rename(token, nickname) {
     const p = await this.#byToken(token);
     if (!p) return fail('会话已失效，请刷新页面');
-    if (p.hash) return fail('当前已是注册账号');
-    if (this.#limited(`reg:${ip}`, 10, 86400e3)) return fail('今天注册次数过多');
-    const name = String(nickname ?? '').trim();
-    if (name.length < 2 || name.length > 8) return fail('昵称需 2~8 个字');
-    if (typeof password !== 'string' || password.length < 4 || password.length > 64) return fail('密码至少 4 位');
-    const key = `n:${name.toLowerCase()}`;
-    const salt = random(16);
-    const hash = await hashPassword(password, salt);
-    // 哈希是异步的，占名检查放在它之后，避免并发注册同一昵称
-    if (await this.store.get(key)) return fail('昵称已被占用');
-    let inviteCode = random(6);
-    while (await this.store.get(`i:${inviteCode}`)) inviteCode = random(6);
-    Object.assign(p, { nickname: name, salt, hash, inviteCode, progress: this.#clip(progress) ?? p.progress });
-    await this.store.put(key, p.pid);
-    await this.store.put(`i:${inviteCode}`, p.pid);
+    if (this.#limited(`name:${p.pid}`, 40, 600e3)) return fail('尝试次数过多，请稍后再试');
+    if (!String(nickname ?? '').trim()) return fail('昵称不能为空');
+    p.nickname = cleanName(nickname);
     await this.#put(p);
-    return { token, ent: entOf(p) };
+    // 榜上的显示名跟着改
+    for (const key of ['board:total', `board:day:${serverDay()}`]) {
+      const board = (await this.store.get(key)) ?? [];
+      const row = board.find((r) => r.pid === p.pid);
+      if (!row) continue;
+      row.name = p.nickname;
+      await this.store.put(key, board);
+    }
+    return { ent: await this.#ent(p) };
   }
 
-  // 登录：当前游客身上的券和权益并入账号，不丢东西
-  async login(token, nickname, password, ip) {
-    const name = String(nickname ?? '').trim().toLowerCase();
-    if (this.#limited(`login:${ip}`, 20, 600e3) || this.#limited(`login:${name}`, 10, 600e3)) return fail('尝试次数过多，请稍后再试');
-    const pid = await this.store.get(`n:${name}`);
-    const account = pid && (await this.store.get(`p:${pid}`));
-    if (!account || (await hashPassword(String(password ?? ''), account.salt)) !== account.hash) return fail('昵称或密码不对');
-    const guest = await this.#byToken(token);
-    if (guest && !guest.hash && guest.pid !== account.pid) {
-      account.vouchers += guest.vouchers;
-      account.paid = [...new Set([...account.paid, ...guest.paid])];
-      account.exclusive = [...new Set([...account.exclusive, ...guest.exclusive])];
-      account.diy ||= guest.diy;
-      account.pending.push(...guest.pending);
-      await this.store.delete([`p:${guest.pid}`, `t:${token}`]);
+  async setPassword(token, password) {
+    const p = await this.#byToken(token);
+    if (!p) return fail('会话已失效，请刷新页面');
+    if (this.#limited(`pass:${p.pid}`, 20, 600e3)) return fail('尝试次数过多，请稍后再试');
+    if (typeof password !== 'string' || password.length < 4 || password.length > 64) return fail('密码至少 4 位');
+    p.salt = random(16);
+    p.hash = await hashPassword(password, p.salt);
+    await this.#put(p);
+    return { ent: await this.#ent(p) };
+  }
+
+  // UID + 密码登录。当前设备上还没设密码的临时账号，其券、权益、积分和邀请关系并入登录的账号
+  async login(token, uid, password, ip) {
+    const id = String(uid ?? '').trim();
+    // UID 只有 6 位，按网络和账号两头限次，防止撞库
+    if (this.#limited(`login:${ip}`, 20, 600e3) || this.#limited(`login:${id}`, 10, 600e3) || this.#limited(`login-day:${id}`, 60, 86400e3)) {
+      return fail('尝试次数过多，请稍后再试');
     }
+    const account = /^\d{6}$/.test(id) ? await this.#load(await this.store.get(`u:${id}`)) : null;
+    if (!account?.hash || (await hashPassword(String(password ?? ''), account.salt)) !== account.hash) return fail('UID 或密码不对');
+    const guest = await this.#byToken(token);
+    if (guest && !guest.hash && guest.pid !== account.pid) await this.#absorb(account, guest, token);
     const pending = account.pending;
     account.pending = [];
     await this.#put(account);
-    return { token: await this.#issue(account.pid), ent: entOf(account), progress: account.progress, pending };
+    return { token: await this.#issue(account.pid), ent: await this.#ent(account), progress: account.progress, pending };
+  }
+
+  async #absorb(account, guest, token) {
+    const today = serverDay();
+    account.vouchers += guest.vouchers;
+    account.paid = [...new Set([...account.paid, ...guest.paid])];
+    account.exclusive = [...new Set([...account.exclusive, ...guest.exclusive])];
+    account.diy ||= guest.diy;
+    account.pending.push(...guest.pending);
+    for (const [ref, until] of Object.entries(guest.temp)) account.temp[ref] = Math.max(account.temp[ref] ?? 0, until);
+    account.invites += guest.invites;
+    account.invitees.push(...guest.invitees);
+    account.invitedBy ||= guest.invitedBy === account.pid ? '' : guest.invitedBy;
+    if (guest.inviteCode) await this.store.put(`i:${guest.inviteCode}`, account.pid); // 游客时发出去的码继续有效
+    account.total += guest.total;
+    const points = (p) => (p.day.date === today ? p.day.points : 0);
+    account.day = { date: today, points: points(account) + points(guest) };
+    for (const [key, value] of [['board:total', account.total], [`board:day:${today}`, account.day.points]]) {
+      const board = ((await this.store.get(key)) ?? []).filter((row) => row.pid !== guest.pid);
+      await this.store.put(key, board);
+      const old = board.find((row) => row.pid === account.pid);
+      if (value > 0) await this.#rank(key, account, value, old?.name ?? account.nickname, old?.skin ?? 'classic');
+    }
+    await this.store.delete([`p:${guest.pid}`, `t:${token}`, `u:${guest.uid}`]);
   }
 
   #clip(progress) {
@@ -119,7 +189,7 @@ export class Hub extends DurableObject {
 
   async saveProgress(token, progress) {
     const p = await this.#byToken(token);
-    if (!p?.hash) return fail('未登录');
+    if (!p) return fail('未登录');
     p.progress = this.#clip(progress) ?? p.progress;
     await this.#put(p);
     return { ok: true };
@@ -143,7 +213,7 @@ export class Hub extends DurableObject {
       p.paid.push(...fresh);
       const refund = pack.unlock.length - fresh.length; // 已拥有的那款折成自选券
       p.vouchers += refund;
-      text = `情侣 CP 已解锁${refund ? ` · 重复部分折算自选券 +${refund}` : ''}`;
+      text = refund ? `情侣 CP 已解锁 · 重复部分折算自选券 +${refund}` : '情侣 CP 已解锁';
     } else {
       if (p.diy) return fail('DIY 出战权已解锁，卡密未被消耗');
       p.diy = true;
@@ -153,7 +223,7 @@ export class Hub extends DurableObject {
     record.usedAt = Date.now();
     await this.store.put(`c:${code}`, record);
     await this.#put(p);
-    return { ent: entOf(p), text };
+    return { ent: await this.#ent(p), text };
   }
 
   async pick(token, skin) {
@@ -165,77 +235,161 @@ export class Hub extends DurableObject {
     p.vouchers -= 1;
     p.paid.push(skin);
     await this.#put(p);
-    return { ent: entOf(p) };
+    return { ent: await this.#ent(p) };
   }
 
-  // 填写邀请码：必须是注册账号(才算「邀请好友注册」)，每人只能填一次
-  async invite(token, input) {
+  // 填写好友邀请码：每个账号终身一次；允许两人互填；同一设备/网络刷自己一律拒绝
+  async bindInvite(token, input, device, ip) {
     const p = await this.#byToken(token);
-    if (!p?.hash) return fail('注册账号后才能填写邀请码');
+    if (!p) return fail('会话已失效，请刷新页面');
     if (p.invitedBy) return fail('已经填写过邀请码');
+    if (this.#limited(`bind:${ip}`, 20, 600e3)) return fail('尝试次数过多，请稍后再试');
+    if (!DEVICE.test(device ?? '')) return fail('无法识别设备，请刷新页面');
     const code = String(input ?? '').trim().toUpperCase();
-    const hostPid = await this.store.get(`i:${code}`);
-    const host = hostPid && (await this.store.get(`p:${hostPid}`));
+    const host = await this.#load(await this.store.get(`i:${code}`));
     if (!host) return fail('邀请码不存在');
     if (host.pid === p.pid) return fail('不能填自己的邀请码');
-    if (host.invitedBy === p.pid) return fail('不能互相邀请');
+    await this.#remember(p, device, ip);
+    if (host.ip === p.ip || p.devices.some((d) => host.devices.includes(d))) return fail('同一设备或网络不能互相邀请');
+    if (await this.store.get(`bound:${device}`)) return fail('这台设备已经填写过邀请码');
+    if (host.invitees.some((x) => x.device === device || x.ip === p.ip)) return fail('同一设备或网络只能为好友助力一次');
+
     p.invitedBy = host.pid;
+    const pending = [...p.pending, { kind: 'invitee', refresh: INVITE.gift }];
+    p.pending = [];
     host.invites += 1;
+    host.invitees = [...host.invitees, { device, ip: p.ip }].slice(-100);
+    if (host.invites === INVITE.twinstar) host.pending.push({ kind: 'inviter', skin: true });
+    else if (host.invites <= INVITE.cap) host.pending.push({ kind: 'inviter', refresh: INVITE.bonus });
+    await this.store.put(`bound:${device}`, p.pid);
     await this.#put(p);
     await this.#put(host);
-    return { ent: entOf(p), unlocks: INVITE };
+    return { ent: await this.#ent(p), pending };
   }
 
   async player(token) {
     const p = await this.#byToken(token);
-    return p ? { pid: p.pid, ent: entOf(p) } : null;
+    return p ? { pid: p.pid, ent: await this.#ent(p) } : null;
   }
 
-  // 大漂流结算(整场一次调用)。券/专属外观直接记权益；冠军与前 1% 每人每天各一次；本地类奖励排进 pending
-  async award(list, championName) {
-    const day = utcDay();
-    const granted = {};
-    for (let i = 0; i < list.length; i += 100) {
-      const batch = list.slice(i, i + 100);
-      const found = await this.store.get(batch.map((e) => `p:${e.pid}`));
-      const writes = {};
-      for (const entry of batch) {
-        const p = found.get(`p:${entry.pid}`);
-        if (!p) continue;
-        const got = { champion: false, top: false, finisher: entry.finisher };
-        if (entry.champion && p.daily.champion !== day) {
-          p.daily.champion = day;
-          p.vouchers += 1;
-          for (const ref of ['acc:globalCrown', 'trail:gilded']) if (!p.exclusive.includes(ref)) p.exclusive.push(ref);
-          got.champion = true;
-        }
-        if (entry.top && p.daily.top !== day) {
-          p.daily.top = day;
-          if (!p.exclusive.includes('trail:surfer')) p.exclusive.push('trail:surfer');
-          got.top = true;
-        }
-        if (got.top || got.finisher) p.pending = [...p.pending, { top: got.top, finisher: got.finisher }].slice(-20);
-        granted[entry.pid] = got;
-        writes[`p:${p.pid}`] = p;
-      }
-      await this.store.put(writes);
+  /* ---------------------------------------------------------------- 积分榜 */
+
+  // 只保留前 100：积分只增不减，每次有人加分时并入再截断即可
+  async #rank(key, p, points, name, skin) {
+    const board = ((await this.store.get(key)) ?? []).filter((row) => row.pid !== p.pid);
+    board.push({ pid: p.pid, name: p.nickname || cleanName(name), skin, points, at: Date.now() });
+    board.sort((a, b) => b.points - a.points || a.at - b.at);
+    await this.store.put(key, board.slice(0, RANKED.board));
+  }
+
+  // 真人匹配结算(整场一次调用)：list = [{ pid, points, name, skin }]
+  async rankedAward(list) {
+    await this.#settle();
+    const today = serverDay();
+    for (const entry of list) {
+      if (!(entry.points > 0)) continue;
+      const p = await this.#load(entry.pid);
+      if (!p) continue;
+      p.total += entry.points;
+      p.day = { date: today, points: (p.day.date === today ? p.day.points : 0) + entry.points };
+      await this.#put(p);
+      await this.#rank('board:total', p, p.total, entry.name, entry.skin);
+      await this.#rank(`board:day:${today}`, p, p.day.points, entry.name, entry.skin);
     }
-    if (championName) await this.store.put('champion', { name: cleanName(championName), date: day });
+    await this.ctx.storage.setAlarm(nextServerMidnight() + 5000);
+  }
+
+  // 日榜次日结算。按需触发 + 0 点闹钟；p.settled 记录已发到哪天，中断重跑不会重复发
+  #settle() {
+    const today = serverDay();
+    if (this.settledDay === today) return null;
+    this.settling ??= (async () => {
+      const boards = await this.store.list({ prefix: 'board:day:' });
+      for (const [key, board] of boards) {
+        const date = key.slice('board:day:'.length);
+        if (date >= today) continue;
+        for (const [i, row] of board.entries()) {
+          const p = await this.#load(row.pid);
+          const reward = dailyReward(i + 1);
+          if (!p || !reward || (p.settled ?? '') >= date) continue;
+          p.settled = date;
+          p.vouchers += reward.vouchers;
+          for (const ref of reward.temp) p.temp[ref] = Date.now() + TEMP_HOURS * 3600e3;
+          p.pending = [...p.pending, { kind: 'daily', rank: i + 1, vouchers: reward.vouchers, refresh: reward.refresh, temp: reward.temp }].slice(-30);
+          await this.#put(p);
+        }
+        await this.store.delete(key);
+      }
+      this.settledDay = today;
+    })().finally(() => (this.settling = null));
+    return this.settling;
+  }
+
+  async alarm() {
+    await this.#settle();
+  }
+
+  async leaderboard(token) {
+    await this.#settle();
+    const p = await this.#byToken(token);
+    const today = serverDay();
+    const total = (await this.store.get('board:total')) ?? [];
+    const hall = new Set(total.slice(0, HALL).map((row) => row.pid));
+    const view = (board) => board.map((row) => ({ name: row.name, skin: row.skin, points: row.points, me: row.pid === p?.pid, hall: hall.has(row.pid) }));
+    return {
+      date: today,
+      day: view((await this.store.get(`board:day:${today}`)) ?? []),
+      total: view(total),
+      mine: p ? { day: p.day.date === today ? p.day.points : 0, total: p.total } : null
+    };
+  }
+
+  /* ---------------------------------------------------------------- 大漂流 */
+
+  // list = [{ pid, top, champion }]，只含看完全场且达标的玩家；三档奖励每人每天各一次
+  async driftAward(list, champion) {
+    const day = serverDay();
+    const granted = {};
+    for (const entry of list) {
+      const p = await this.#load(entry.pid);
+      if (!p) continue;
+      const got = {
+        finisher: p.daily.drift !== day,
+        top: entry.top && p.daily.top !== day,
+        champion: entry.champion && p.daily.champion !== day
+      };
+      granted[entry.pid] = got;
+      if (!got.finisher && !got.top && !got.champion) continue;
+      if (got.finisher) p.daily.drift = day;
+      if (got.top) p.daily.top = day;
+      if (got.champion) {
+        p.daily.champion = day;
+        if (!p.exclusive.includes(DRIFT_REWARD.crown)) p.exclusive.push(DRIFT_REWARD.crown);
+      }
+      // 随机类奖励与焕新券在客户端档案里发放，文案也只从这一处生成
+      p.pending = [...p.pending, { kind: 'drift', ...got }].slice(-30);
+      await this.#put(p);
+    }
+    if (champion) await this.store.put('champion', { name: cleanName(champion.name), skin: champion.skin, date: day });
     return granted;
   }
 
   async champion() {
-    return (await this.store.get('champion')) ?? null;
+    const champion = await this.store.get('champion');
+    return champion?.date === serverDay() ? champion : null;
   }
 
-  async globalRoom() {
-    return `g${(await this.store.get('seq')) ?? 1}`;
+  /* ---------------------------------------------------------------- 房间 */
+
+  async openRoom(pool) {
+    return `${pool}${(await this.store.get(`seq:${pool}`)) ?? 1}`;
   }
 
   // 一场开赛后，后来的人去下一间
   async advance(name) {
-    const seq = (await this.store.get('seq')) ?? 1;
-    if (name === `g${seq}`) await this.store.put('seq', seq + 1);
+    const pool = name.replace(/\d+$/, '');
+    const seq = (await this.store.get(`seq:${pool}`)) ?? 1;
+    if (name === `${pool}${seq}`) await this.store.put(`seq:${pool}`, seq + 1);
   }
 
   async createRoom(token, config, ip) {

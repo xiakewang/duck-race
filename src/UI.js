@@ -1,5 +1,5 @@
 // DOM 界面层
-import { CLASSIC, GAME, isClassic, DUCK_COUNTS, SKINS, SKIN_GROUPS, FINISHES, ACCESSORIES, MODEL_OPTIONS, ITEMS, PLAYER, SKILLS, RACE, DRIFT, COURSES, COURSE } from './config.js';
+import { CLASSIC, SKINS, SKIN_GROUPS, FINISHES, ACCESSORIES, MODEL_OPTIONS, ITEMS, PLAYER, RACE, DRIFT } from './config.js';
 import { Scroller } from './Scroller.js';
 import { TRAILS, BASE_COLORS, sourceOf, refOfSkin } from './catalog.js';
 import { owns, colorCount } from './profile.js';
@@ -8,7 +8,7 @@ const $ = (id) => document.getElementById(id);
 const pickKeys = (dictionary, keys) => Object.fromEntries(keys.map((k) => [k, dictionary[k]]));
 
 export class UI {
-  constructor({ onCount, onStart, onRestart, onTurbo, onShock, onItem, onDrift, onLookChange, onName, onRandomName, onCourse, onDrawerToggle, onMuteToggle, onGameMode, onLocked, onStamps }) {
+  constructor({ onRestart, onTurbo, onShock, onItem, onDrift, onLookChange, onName, onRandomName, onDrawerToggle, onMuteToggle, onLocked, onStamps }) {
     this.onDrawerToggle = onDrawerToggle;
     this.onLocked = onLocked;
     this.lastColor = BASE_COLORS.includes(PLAYER.skin) ? PLAYER.skin : 'classic';
@@ -30,17 +30,7 @@ export class UI {
     });
     $('stamps').addEventListener('click', () => onStamps?.());
 
-    this.#buildMenu(onLookChange, onName, onCourse, onCount);
-    this.modeButtons = [...document.querySelectorAll('[data-game-mode]')];
-    for (const button of this.modeButtons) {
-      button.addEventListener('click', () => {
-        if (GAME.mode === button.dataset.gameMode) return;
-        onGameMode?.(button.dataset.gameMode);
-        this.syncGameMode();
-      });
-    }
-    this.syncGameMode();
-    $('start-btn').addEventListener('click', onStart);
+    this.#buildMenu(onLookChange, onName);
     $('again-btn').addEventListener('click', onRestart);
     $('mute-btn').addEventListener('click', () => onMuteToggle?.());
     $('random-name-btn').addEventListener('click', () => {
@@ -110,7 +100,7 @@ export class UI {
     button.addEventListener('lostpointercapture', end);
   }
 
-  #buildMenu(onChange, onName, onCourse, onCount) {
+  #buildMenu(onChange, onName) {
     const groups = [];
     const scrollers = this.scrollers;
     // picked(key) 判断是否选中；pick(key) 修改 PLAYER；refOf(key) 给出资产引用(用于上锁与来源标签)
@@ -167,17 +157,6 @@ export class UI {
     });
 
     row('model-picker', MODEL_OPTIONS, (k) => PLAYER.model === k, (k) => (PLAYER.model = k));
-    // 赛程：短途 / 标准(默认) / 马拉松，切换后重新生成赛道与机关分布
-    const courses = Object.fromEntries(Object.entries(COURSES).filter(([, c]) => !c.hidden).map(([k, c]) => [k, { label: c.ultra ? c.label : `${c.label} ${c.length} m` }]));
-    row('course-picker', courses, (k) => COURSE.key === k, (k) => {
-      if (COURSE.key === k) return;
-      onCourse(k);
-    });
-    // 鸭子数量：自然观赛可到 500 只(只有镜头近处渲染尾流和昵称牌)
-    const counts = Object.fromEntries(DUCK_COUNTS.map((n) => [n, { label: `${n} 只` }]));
-    row('count-picker', counts, (k) => RACE.duckCount === Number(k), (k) => {
-      if (RACE.duckCount !== Number(k)) onCount(Number(k));
-    });
     skinRow('special-picker', SKIN_GROUPS.special);
     skinRow('couple-picker', SKIN_GROUPS.couple);
     row('finish-picker', FINISHES, (k) => PLAYER.finish === k, (k) => (PLAYER.finish = k));
@@ -226,13 +205,6 @@ export class UI {
     }
     if (!tag) button.appendChild((tag = document.createElement('small')));
     tag.textContent = `${locked ? '🔒' : ''}${sourceOf(ref).tag}`;
-  }
-
-  // 模式胶囊选中态；经典竞速固定 20 只，数量选择仅大乱斗可用
-  syncGameMode() {
-    for (const button of this.modeButtons) button.setAttribute('aria-pressed', String(button.dataset.gameMode === GAME.mode));
-    this.refreshMenu?.();
-    $('count-picker').closest('.picker').classList.toggle('muted', isClassic());
   }
 
   syncScrollers() {
@@ -291,7 +263,7 @@ export class UI {
     for (const key of ['turbo', 'shock']) {
       const button = this.skillButtons[key];
       const left = race.cooldowns[key];
-      button.style.setProperty('--cd', left / SKILLS[key].cooldown);
+      button.style.setProperty('--cd', left / race.cooldownMax(key));
       button.classList.toggle('cooling', left > 0);
       button.disabled = !race.running || left > 0 || Boolean(p.finishRank);
       button.querySelector('em').textContent = left > 0 ? `${Math.ceil(left)}s` : '';
@@ -405,7 +377,7 @@ export class UI {
     el.classList.add('show');
   }
 
-  // 墨汁弹命中玩家：大面积墨团 + 溅射飞沫糊满视野(约 75~85%，只留零星缝隙)，缓缓下流，2.6 秒后淡出
+  // 墨汁弹命中玩家：几团半透明墨渍 + 飞沫，浓墨约 1.2 秒后 0.6 秒内散尽(总长 1.8 秒以内)
   inkSplat() {
     const layer = $('ink');
     layer.replaceChildren();
@@ -413,7 +385,8 @@ export class UI {
     const h = innerHeight;
     const cols = 5;
     const rows = 3;
-    const skip = new Set([Math.floor(Math.random() * cols * rows), Math.floor(Math.random() * cols * rows)]); // 留两条缝
+    const skip = new Set();
+    while (skip.size < 4) skip.add(Math.floor(Math.random() * cols * rows)); // 多留几道缝
     const rand = (a, b) => a + Math.random() * (b - a);
     const add = (x, y, size, { drop, delay, squash = 1, drip = true }) => {
       const blob = document.createElement('i');
@@ -421,19 +394,22 @@ export class UI {
       blob.style.cssText = `--s:${size}px;--sq:${squash};--px:${x}px;--py:${y}px;--r:${rand(-40, 40)}deg;--drop:${drop}vh;--br:${[1, 2, 3, 4].map(() => Math.round(rand(38, 62)) + '%').join(' ')} / ${[1, 2, 3, 4].map(() => Math.round(rand(38, 62)) + '%').join(' ')};animation-delay:${delay}s`;
       layer.appendChild(blob);
     };
-    const base = Math.max(w / cols, h / rows) * 1.35;
+    const base = Math.max(w / cols, h / rows) * 1.12;
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
         if (skip.has(r * cols + c)) continue;
-        add((c + 0.5 + rand(-0.25, 0.25)) * (w / cols), (r + 0.5 + rand(-0.25, 0.25)) * (h / rows), base * rand(0.85, 1.2), { drop: rand(8, 20), delay: rand(0, 0.22) });
+        const x = (c + 0.5 + rand(-0.25, 0.25)) * (w / cols);
+        const y = (r + 0.5 + rand(-0.25, 0.25)) * (h / rows);
+        // 画面中央的墨团小一圈，别把赛道完全挡住
+        const centre = Math.min(1, Math.hypot(x / w - 0.5, y / h - 0.5) / 0.4);
+        add(x, y, base * rand(0.8, 1.1) * (0.6 + 0.4 * centre), { drop: rand(4, 9), delay: rand(0, 0.09) });
       }
     }
-    // 溅射飞沫：大小不一、略拉长的小墨点，散落在整个画面
-    for (let i = 0; i < 26; i++) {
-      add(rand(0, w), rand(0, h), rand(18, 70), { drop: rand(10, 26), delay: rand(0, 0.3), squash: rand(0.6, 1.5), drip: false });
+    for (let i = 0; i < 18; i++) {
+      add(rand(0, w), rand(0, h), rand(16, 56), { drop: rand(5, 12), delay: rand(0, 0.1), squash: rand(0.6, 1.5), drip: false });
     }
     clearTimeout(this.inkTimer);
-    this.inkTimer = setTimeout(() => layer.replaceChildren(), 3800);
+    this.inkTimer = setTimeout(() => layer.replaceChildren(), 1800);
   }
 
   // 踩进水怪紫色残留区：画面底部边缘一层柔和紫光(只在档位变化时写样式)

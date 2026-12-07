@@ -1,7 +1,8 @@
-// 一个房间 = 一场比赛。kind: global(大漂流，自动倒计时) / private(好友房，房主发车)。服务器权威模拟，零人机。
+// 一个房间 = 一场比赛。玩法由房间名决定(见 sim.roomMode)：大漂流 / 真人匹配自动倒计时，好友房房主发车。服务器权威模拟，零人机。
 import { DurableObject } from 'cloudflare:workers';
 import { ITEMS } from '../../src/config.js';
-import { NET, createBody, stepBody, useTurbo, buildBoxes, buildLairs, lairStrikes, grab, finishS } from '../../src/net/sim.js';
+import { RANKED, DRIFT_REWARD, pointsFor, multiplierOf } from '../../src/net/rank.js';
+import { NET, createBody, stepBody, useTurbo, buildBoxes, buildLairs, lairStrikes, grab, finishS, roomMode, rulesOf, rollOnlineItem, wander } from '../../src/net/sim.js';
 import { writeNear, writeFar, encodeSnap, flagsOf, sanitizeLook, cleanName, SKIN_KEYS, NEAR_SIZE, FAR_SIZE, FAR } from '../../src/net/protocol.js';
 
 const TICK = 100;
@@ -39,8 +40,12 @@ export class RaceRoom extends DurableObject {
     return this.env.HUB.get(this.env.HUB.idFromName('hub'));
   }
 
-  get kind() {
-    return this.name.startsWith('p') ? 'private' : 'global';
+  get mode() {
+    return roomMode(this.name);
+  }
+
+  get rules() {
+    return rulesOf(this.mode);
   }
 
   async fetch(request) {
@@ -52,6 +57,7 @@ export class RaceRoom extends DurableObject {
     let budget = 60;
     let budgetAt = Date.now();
     let joining = false;
+    const ip = request.headers.get('CF-Connecting-IP') ?? 'local';
     server.addEventListener('message', async (event) => {
       const now = Date.now();
       budget = Math.min(60, budget + ((now - budgetAt) / 1000) * 40);
@@ -67,14 +73,22 @@ export class RaceRoom extends DurableObject {
         if (player) this.#message(player, message);
         else if (message.t === 'hello' && !joining) {
           joining = true;
-          player = await this.#join(server, message);
+          player = await this.#join(server, message, ip);
         }
       } catch (error) {
         console.error('room message', error);
       }
     });
     const gone = () => player && this.#leave(player, server);
-    server.addEventListener('close', gone);
+    server.addEventListener('close', () => {
+      // 回一个关闭帧，客户端主动离开时握手才能走完
+      try {
+        server.close(1000);
+      } catch {
+        // 已经关了
+      }
+      gone();
+    });
     server.addEventListener('error', gone);
     return new Response(null, { status: 101, webSocket: client });
   }
@@ -98,10 +112,10 @@ export class RaceRoom extends DurableObject {
     return null;
   }
 
-  async #join(ws, hello) {
+  async #join(ws, hello, ip) {
     const account = await this.hub.player(hello.token);
     if (!account) return this.#refuse(ws, 'err', '会话已失效，请刷新页面');
-    if (this.kind === 'private' && !this.config) {
+    if (this.mode === 'private' && !this.config) {
       const config = await this.hub.roomConfig(this.name.slice(1));
       if (!config) return this.#refuse(ws, 'err', '房间不存在或已过期');
       this.config ??= { ...config };
@@ -117,8 +131,8 @@ export class RaceRoom extends DurableObject {
     }
     // 断线重连时比赛已经收场：不能当成新人塞回空房间
     if (hello.rejoin) return this.#refuse(ws, 'err', '比赛已经结束');
-    if (this.phase !== 'lobby') return this.#refuse(ws, this.kind === 'global' ? 'moved' : 'err', '比赛已经开始');
-    if (this.kind === 'private' && this.players.size >= this.config.max) return this.#refuse(ws, 'err', '房间已满');
+    if (this.phase !== 'lobby') return this.#refuse(ws, this.mode === 'private' ? 'err' : 'moved', '比赛已经开始');
+    if (this.mode === 'private' && this.players.size >= this.config.max) return this.#refuse(ws, 'err', '房间已满');
 
     const look = sanitizeLook(hello.look, account.ent);
     const pid = this.nextPid++;
@@ -126,10 +140,11 @@ export class RaceRoom extends DurableObject {
       pid, account: account.pid, ws, name: cleanName(hello.name), look, color: SKIN_KEYS.indexOf(look.skin),
       body: createBody(NET.startS - 2 - Math.random() * 24, (Math.random() - 0.5) * 14),
       input: { steer: 0, drift: false }, lastAction: Date.now(), ready: false, item: null, boxI: 0, known: new Set(),
-      finishRank: 0, time: 0
+      finishRank: 0, time: 0, i: 0, watch: 0, actions: 0, idle: 0, itemAt: 0, turboAt: 0,
+      ip, device: typeof hello.device === 'string' ? hello.device.slice(0, 64) : ''
     };
     this.players.set(pid, player);
-    if (this.kind === 'global') this.#countdownOnJoin();
+    if (this.mode !== 'private') this.#countdownOnJoin();
     this.#welcome(player);
     this.#lobbyState();
     this.timer ??= setInterval(() => this.#tick(), TICK);
@@ -138,7 +153,7 @@ export class RaceRoom extends DurableObject {
 
   #welcome(p) {
     this.#send(p.ws, {
-      t: 'welcome', pid: p.pid, kind: this.kind, phase: this.phase, code: this.kind === 'private' ? this.name.slice(1) : '',
+      t: 'welcome', pid: p.pid, mode: this.mode, phase: this.phase, code: this.mode === 'private' ? this.name.slice(1) : '',
       distance: this.#distance(), startIn: this.phase === 'racing' ? Math.max(0, this.startAt - Date.now()) : 0,
       elapsed: this.phase === 'racing' ? Math.max(0, Date.now() - this.startAt) : 0, x: p.body.s, l: p.body.l
     });
@@ -146,12 +161,12 @@ export class RaceRoom extends DurableObject {
   }
 
   #distance() {
-    return this.kind === 'private' ? this.config.distance : NET.globalDistance;
+    return this.mode === 'private' ? this.config.distance : this.mode === 'drift' ? NET.driftDistance : NET.matchDistance;
   }
 
   // 第 2 人开 15 秒；之后每人 +2 秒(总上限 30 秒)；满 50 人锁定最后 5 秒
   #countdownOnJoin() {
-    const { first, extend, max, lockAt, lock } = NET.lobby;
+    const { first, extend, max, lockAt, lock } = this.rules.ranked ? NET.matchLobby : NET.lobby;
     const now = Date.now();
     const n = this.players.size;
     if (n < 2) return;
@@ -182,7 +197,7 @@ export class RaceRoom extends DurableObject {
       t: 'lobby', n: this.players.size, left: this.deadline ? Math.max(0, this.deadline - Date.now()) : null,
       distance: this.#distance()
     };
-    if (this.kind === 'global') return this.#broadcast(base);
+    if (this.mode !== 'private') return this.#broadcast(base);
     const host = this.#host();
     const players = [...this.players.values()].map((p) => ({ pid: p.pid, name: p.name, skin: p.look.skin, ready: p.ready, host: p === host }));
     this.#broadcast({ ...base, max: this.config.max, players });
@@ -195,7 +210,7 @@ export class RaceRoom extends DurableObject {
     // 比赛中断线：不踢出、不代打，鸭子随水流自由漂流
     if (this.phase !== 'lobby') return;
     this.players.delete(player.pid);
-    if (this.kind === 'global' && this.players.size < 2) {
+    if (this.mode !== 'private' && this.players.size < 2) {
       this.deadline = 0;
       this.locked = false;
     }
@@ -204,18 +219,10 @@ export class RaceRoom extends DurableObject {
   }
 
   #message(p, m) {
-    const host = this.kind === 'private' && this.phase === 'lobby' && this.#host() === p;
-    if (m.t === 'in') {
-      p.input = { steer: Math.max(-1, Math.min(1, Number(m.st) || 0)), drift: Boolean(m.d) };
-      p.lastAction = Date.now();
-    } else if (m.t === 'a') p.lastAction = Date.now(); // 按住不放的心跳
-    else if (m.t === 'turbo') {
-      p.lastAction = Date.now();
-      if (this.#running()) useTurbo(p.body);
-    } else if (m.t === 'item') {
-      p.lastAction = Date.now();
-      if (this.#running()) this.#useItem(p);
-    } else if (m.t === 'ready' && this.phase === 'lobby') {
+    const host = this.mode === 'private' && this.phase === 'lobby' && this.#host() === p;
+    const { auto } = this.rules;
+    if (m.t === 'watch') p.watch = Number.isInteger(m.pid) ? m.pid : 0; // 观战镜头：0 自己，-1 第一名，其余为 pid
+    else if (m.t === 'ready' && this.phase === 'lobby') {
       p.ready = Boolean(m.v);
       this.#lobbyState();
     } else if (m.t === 'cfg' && host) {
@@ -223,38 +230,81 @@ export class RaceRoom extends DurableObject {
       this.config.max = Math.max(this.players.size, clampMax(m.max));
       this.#lobbyState();
     } else if (m.t === 'go' && host) this.#start();
+    else if (auto) return; // 大漂流零操作：不接受任何操控
+    else if (m.t === 'in') {
+      p.input = { steer: Math.max(-1, Math.min(1, Number(m.st) || 0)), drift: Boolean(m.d) };
+      this.#act(p);
+    } else if (m.t === 'a') this.#act(p); // 按住不放的心跳
+    else if (m.t === 'turbo') {
+      this.#act(p);
+      if (this.#running()) useTurbo(p.body, this.rules.turboCooldown);
+    } else if (m.t === 'item') {
+      this.#act(p);
+      if (this.#running()) this.#useItem(p);
+    }
+  }
+
+  #act(p) {
+    p.lastAction = Date.now();
+    if (this.#running()) p.actions++;
   }
 
   #running() {
     return this.phase === 'racing' && Date.now() >= this.startAt;
   }
 
+  // 按当前名次取前后各 k 个(含自己)
+  #around(p, k) {
+    return this.order.slice(Math.max(0, p.i - k), p.i + k + 1);
+  }
+
   #useItem(p) {
     const key = p.item;
     if (!key || p.body.finished) return;
     p.item = null;
+    const near = this.#around(p, 30);
+    const fx = (message) => {
+      const text = JSON.stringify(message);
+      // 手动场自己已经本地播过特效；自动场要连自己一起通知
+      for (const q of near) if (q !== p || this.rules.auto) this.#send(q.ws, text);
+    };
     if (key === 'nitro') {
       p.body.nitro = ITEMS.nitro.duration;
       p.body.vs += 9;
-      return;
+    } else if (key === 'shield') {
+      p.body.shield = ITEMS.shield.duration;
+      p.body.slow = 0;
+      fx({ t: 'fx', k: 'shield', pid: p.pid });
+    } else if (key === 'shockwave') {
+      const { radius, push } = ITEMS.shockwave;
+      for (const q of near) {
+        const d = q.body;
+        const dist = Math.hypot(d.s - p.body.s, d.l - p.body.l);
+        if (q === p || d.finished || d.shield > 0 || dist > radius) continue;
+        d.vl += (Math.sign(d.l - p.body.l) || (Math.random() < 0.5 ? -1 : 1)) * push * 0.8;
+        d.vs *= 0.55;
+        d.boost = d.turbo = d.nitro = d.drift = d.driftT = 0;
+        d.spin = Math.max(d.spin, 0.8);
+      }
+      fx({ t: 'fx', k: 'shockwave', pid: p.pid });
+    } else if (key === 'ink') {
+      // 墨汁：打前方最近的 3 只；自己领跑则打身后
+      const ok = (q) => q && q !== p && !q.body.finished && q.body.shield <= 0 && Math.abs(q.body.s - p.body.s) < 80;
+      let targets = this.order.slice(Math.max(0, p.i - 8), p.i).reverse().filter(ok).slice(0, 3);
+      if (!targets.length) targets = this.order.slice(p.i + 1, p.i + 8).filter(ok).slice(0, 3);
+      for (const q of targets) {
+        q.body.slow = Math.max(q.body.slow, 0.8);
+        this.#send(q.ws, { t: 'ink', by: p.name });
+      }
+      this.#send(p.ws, { t: 'inkfx', targets: targets.map((q) => q.pid) });
     }
-    // 墨汁：打前方最近的 3 只；自己领跑则打身后
-    const i = this.order.indexOf(p);
-    const ok = (q) => q && q !== p && !q.body.finished && Math.abs(q.body.s - p.body.s) < 80;
-    let targets = this.order.slice(Math.max(0, i - 8), i).reverse().filter(ok).slice(0, 3);
-    if (!targets.length) targets = this.order.slice(i + 1, i + 8).filter(ok).slice(0, 3);
-    for (const q of targets) {
-      q.body.slow = Math.max(q.body.slow, 0.8);
-      this.#send(q.ws, { t: 'ink', by: p.name });
-    }
-    this.#send(p.ws, { t: 'inkfx', targets: targets.map((q) => q.pid) });
   }
 
   #start() {
     if (this.phase !== 'lobby' || !this.players.size) return;
     this.phase = 'racing';
     this.distance = this.#distance();
-    this.boxes = buildBoxes(this.distance);
+    this.boxes = buildBoxes(this.distance, this.rules.boxSpacing);
     this.lairs = buildLairs(this.distance);
     const now = Date.now();
     this.startAt = now + NET.countdown * 1000;
@@ -269,10 +319,12 @@ export class RaceRoom extends DurableObject {
     list.forEach((p, i) => {
       p.body = createBody(NET.startS - (Math.floor(i / 10) % 30) * 1.8, ((i % 10) - 4.5) * 1.6);
       p.lastAction = this.startAt;
+      p.i = i;
+      p.turboAt = 1 + Math.random() * 4; // 自动场错开首次冲刺
     });
     this.order = list;
     this.#broadcast({ t: 'start', in: NET.countdown * 1000, n: list.length, distance: this.distance });
-    if (this.kind === 'global') this.ctx.waitUntil(this.hub.advance(this.name));
+    if (this.mode !== 'private') this.ctx.waitUntil(this.hub.advance(this.name));
   }
 
   #asleep(p, now) {
@@ -292,16 +344,32 @@ export class RaceRoom extends DurableObject {
     const t0 = this.simTime;
     this.simTime += dt;
     const finish = finishS(this.distance);
+    const rules = this.rules;
     const crossed = [];
     for (const p of this.players.values()) {
       const d = p.body;
-      stepBody(d, p.input, dt, this.distance, this.#asleep(p, now));
+      if (rules.auto) {
+        stepBody(d, { steer: wander(p.pid, this.simTime), drift: false }, dt, this.distance);
+      } else {
+        const asleep = this.#asleep(p, now);
+        if (asleep && !d.finished) p.idle += dt;
+        stepBody(d, p.input, dt, this.distance, asleep);
+      }
       while (p.boxI < this.boxes.length && this.boxes[p.boxI].s <= d.s) {
         const box = this.boxes[p.boxI++];
-        if (!p.item && !d.finished && Math.abs(d.l - box.l) < 1.7) p.item = Math.random() < 0.55 ? 'ink' : 'nitro';
+        if (!p.item && !d.finished && Math.abs(d.l - box.l) < 1.7) {
+          p.item = rollOnlineItem();
+          p.itemAt = this.simTime + 0.4;
+        }
+      }
+      // 大漂流：道具到手、冲刺冷却好，立即自动释放
+      if (rules.auto && !d.finished) {
+        if (p.item && this.simTime >= p.itemAt) this.#useItem(p);
+        if (this.simTime >= p.turboAt) useTurbo(d, rules.turboCooldown);
       }
       if (!d.finished && d.s >= finish) crossed.push(p);
     }
+    if (rules.brawl) this.#bump();
     for (const lair of this.lairs) {
       if (!lairStrikes(lair, t0, this.simTime)) continue;
       for (const p of this.players.values()) if (grab(p.body, lair)) this.#send(p.ws, { t: 'grab' });
@@ -316,10 +384,25 @@ export class RaceRoom extends DurableObject {
     }
   }
 
+  // 大乱斗里鸭子互相弹开：只比较名次相邻的几只，人再多也是线性开销
+  #bump() {
+    const order = this.order;
+    for (let i = 0; i < order.length; i++) {
+      const a = order[i].body;
+      for (let k = i + 1; k < Math.min(order.length, i + 6); k++) {
+        const b = order[k].body;
+        if (a.finished || b.finished || Math.abs(a.s - b.s) > 1.3 || Math.abs(a.l - b.l) > 1.3) continue;
+        const side = Math.sign(a.l - b.l) || 1;
+        if (a.shield <= 0) a.vl += side * 1.6;
+        if (b.shield <= 0) b.vl -= side * 1.6;
+      }
+    }
+  }
+
   #tick() {
     const now = Date.now();
     if (this.phase === 'lobby') {
-      if (this.kind === 'global' && this.deadline && now >= this.deadline && this.players.size >= 2) return this.#start();
+      if (this.mode !== 'private' && this.deadline && now >= this.deadline && this.players.size >= 2) return this.#start();
       if (this.lobbyDirty || now - this.lastTop > 1000) {
         this.lastTop = now;
         this.#sendLobby();
@@ -327,6 +410,7 @@ export class RaceRoom extends DurableObject {
       if (now - this.lastSnap >= 500) {
         this.lastSnap = now;
         this.order = [...this.players.values()];
+        this.order.forEach((p, i) => (p.i = i));
         this.#snapshot(now);
       }
       return;
@@ -353,6 +437,7 @@ export class RaceRoom extends DurableObject {
     this.order = [...this.players.values()].sort((a, b) =>
       a.finishRank || b.finishRank ? (a.finishRank || 1e9) - (b.finishRank || 1e9) : b.body.s - a.body.s
     );
+    this.order.forEach((p, i) => (p.i = i));
   }
 
   // AOI：整场记录只编码一次，每人切出自己前后共 60 名对手；远景轻量坐标全员共用一份
@@ -361,7 +446,7 @@ export class RaceRoom extends DurableObject {
     const n = order.length;
     const records = new Uint8Array(n * NEAR_SIZE);
     const view = new DataView(records.buffer);
-    const flags = order.map((p) => flagsOf(p.body, this.phase === 'racing' && now >= this.startAt && this.#asleep(p, now)));
+    const flags = order.map((p) => flagsOf(p.body, this.phase === 'racing' && now >= this.startAt && !this.rules.auto && this.#asleep(p, now)));
     order.forEach((p, i) => writeNear(view, i * NEAR_SIZE, p.pid, p.body, flags[i]));
 
     let far = null;
@@ -383,7 +468,9 @@ export class RaceRoom extends DurableObject {
     const window = NET.near + 1;
     order.forEach((p, i) => {
       if (!p.ws) return;
-      const lo = Math.max(0, Math.min(i - NET.near / 2, n - window));
+      // 观战时 AOI 跟着镜头目标走
+      const centre = p.watch === -1 ? 0 : this.players.get(p.watch)?.i ?? i;
+      const lo = Math.max(0, Math.min(centre - NET.near / 2, n - window));
       const hi = Math.min(n, lo + window);
       const fresh = [];
       for (let k = lo; k < hi; k++) {
@@ -399,33 +486,58 @@ export class RaceRoom extends DurableObject {
     });
   }
 
+  // 真人匹配计分：剔除挂机，按 IP / 设备去重得到有效独立玩家，再按这批人里的名次算分
+  #score() {
+    const ips = new Set();
+    const devices = new Set();
+    const valid = this.order.filter((p) => {
+      if (p.actions < 3 || p.idle > this.simTime * 0.5) return false;
+      if (ips.has(p.ip) || (p.device && devices.has(p.device))) return false;
+      ips.add(p.ip);
+      if (p.device) devices.add(p.device);
+      return true;
+    });
+    const n = valid.length;
+    // 中途退出(没冲线)的人占名次但不得分
+    const points = new Map(valid.map((p, i) => [p, p.body.finished ? pointsFor(i + 1, n) : 0]));
+    return { n, points };
+  }
+
   async #finish() {
     this.phase = 'over';
     clearInterval(this.timer);
     this.#rank();
     const order = this.order;
     const total = order.length;
-    const topCut = Math.max(10, Math.ceil(total * 0.01));
+    const mode = this.mode;
     const qualified = (p) => p.body.finished || (p.body.s - NET.startS) / this.distance >= NET.qualify;
-    const results = order.map((p, i) => ({
-      p, rank: i + 1, champion: i === 0 && total > 1 && qualified(p), top: i < topCut && total > 1 && qualified(p), finisher: qualified(p)
-    }));
     let granted = {};
-    if (this.kind === 'global') {
-      const champion = results.find((r) => r.champion);
-      try {
-        granted = await this.hub.award(results.filter((r) => r.finisher).map((r) => ({ pid: r.p.account, champion: r.champion, top: r.top, finisher: true })), champion?.p.name);
-      } catch (error) {
-        console.error('award failed', error);
+    let score = null;
+    try {
+      if (mode === 'drift') {
+        const topCut = Math.max(1, Math.ceil(total * DRIFT_REWARD.topShare));
+        // 要看到本局结束(连接还在)才有奖
+        const list = order.map((p, i) => ({ p, champion: i === 0 && total > 1, top: i < topCut && total > 1 })).filter((r) => r.p.ws && qualified(r.p));
+        const champion = list.find((r) => r.champion);
+        granted = await this.hub.driftAward(
+          list.map((r) => ({ pid: r.p.account, champion: r.champion, top: r.top })),
+          champion && { name: champion.p.name, skin: champion.p.look.skin }
+        );
+      } else if (this.rules.ranked) {
+        score = this.#score();
+        await this.hub.rankedAward([...score.points].map(([p, points]) => ({ pid: p.account, points, name: p.name, skin: p.look.skin })));
       }
+    } catch (error) {
+      console.error('award failed', error);
     }
     const board = order.slice(0, 10).map((p, i) => ({ rank: i + 1, name: p.name, pid: p.pid }));
-    for (const { p, rank } of results) {
+    order.forEach((p, i) => {
       this.#send(p.ws, {
-        t: 'result', rank, total, board, time: p.time || this.simTime, finished: p.body.finished, qualified: qualified(p),
-        reward: granted[p.account] ?? null
+        t: 'result', rank: i + 1, total, board, time: p.time || this.simTime, finished: p.body.finished, qualified: qualified(p),
+        reward: granted[p.account] ?? null,
+        score: score && { n: score.n, min: RANKED.min, multiplier: multiplierOf(score.n), points: score.points.get(p) ?? 0 }
       });
-    }
+    });
     const sockets = order.map((p) => p.ws).filter(Boolean);
     this.#reset();
     for (const ws of sockets) ws.close(1000, 'finished');

@@ -4,9 +4,9 @@ import { ITEMS, SKINS, RACE } from '../config.js';
 import { BASE_COLORS } from '../catalog.js';
 import { state } from '../profile.js';
 import { makeDuck } from '../Race.js';
-import { wsUrl } from './api.js';
+import { wsUrl, deviceId } from './api.js';
 import { decode, FLAG, SNAP } from './protocol.js';
-import { NET, createBody, stepBody, useTurbo, buildBoxes, buildLairs, lairState, lairStrikes, finishS, halfAt } from './sim.js';
+import { NET, createBody, stepBody, useTurbo, buildBoxes, buildLairs, lairState, lairStrikes, finishS, halfAt, roomMode, rulesOf, wander } from './sim.js';
 import { separate } from './separate.js';
 
 const SLOTS = NET.near + 1; // id 0 是自己，1~60 给对手复用
@@ -28,7 +28,10 @@ export class Online {
     this.name = name;
     this.hooks = hooks;
     this.pid = 0;
-    this.kind = room.startsWith('p') ? 'private' : 'global';
+    this.mode = roomMode(room);
+    this.rules = rulesOf(this.mode);
+    this.watching = 0; // 观战镜头目标：0 自己，-1 第一名，其余为 pid
+    this.leader = 0;
     this.phase = 'lobby';
     this.distance = 0;
     this.total = 1;
@@ -48,7 +51,7 @@ export class Online {
     const ws = new WebSocket(wsUrl(this.room));
     ws.binaryType = 'arraybuffer';
     this.ws = ws;
-    ws.onopen = () => this.send({ t: 'hello', token: state.token, name: this.name, look: this.look, rejoin: Boolean(this.joined) });
+    ws.onopen = () => this.send({ t: 'hello', token: state.token, device: deviceId, name: this.name, look: this.look, rejoin: Boolean(this.joined) });
     ws.onmessage = (e) => {
       if (this.done) return;
       if (typeof e.data === 'string') this.#json(JSON.parse(e.data));
@@ -109,7 +112,15 @@ export class Online {
         if (duck) this.#dress(duck, name, look);
       }
     } else if (m.t === 'top') {
+      this.leader = m.names[0]?.[0] ?? 0;
       this.race.leaders = m.names.map(([pid, name]) => ({ name, isPlayer: pid === this.pid }));
+    } else if (m.t === 'fx') {
+      const duck = m.pid === this.pid ? this.race.player : this.others.get(m.pid);
+      if (!duck) return;
+      if (m.k === 'shield') {
+        duck.shield = ITEMS.shield.duration;
+        if (duck === this.race.player) this.body.shield = ITEMS.shield.duration;
+      } else if (m.k === 'shockwave') this.race.events.push({ type: 'shockwave', from: duck, radius: ITEMS.shockwave.radius });
     } else if (m.t === 'ink') {
       this.hooks.ink(m.by);
     } else if (m.t === 'inkfx') {
@@ -172,6 +183,10 @@ export class Online {
     body.finished = Boolean(snap.flags & FLAG.finished);
     body.spin = snap.flags & FLAG.spin ? Math.max(body.spin, 0.3) : 0;
     this.asleep = Boolean(snap.flags & FLAG.asleep);
+    if (this.rules.auto) {
+      // 零操作场：加速状态全听服务器的
+      for (const key of ['turbo', 'nitro', 'boost']) body[key] = snap.flags & FLAG[key] ? 0.35 : 0;
+    }
     if (snap.item !== player.item) {
       player.item = snap.item;
       if (snap.item) race.events.push({ type: 'skillGrant', duck: player });
@@ -204,21 +219,32 @@ export class Online {
     race.ranking = [...race.ducks].sort((a, b) => b.s - a.s);
   }
 
+  // 观战：镜头目标变了就告诉服务器，让它按目标下发周围的鸭
+  watch(pid) {
+    if (pid === this.watching) return;
+    this.watching = pid;
+    this.send({ t: 'watch', pid });
+  }
+
   turbo() {
-    if (!this.race.running || !useTurbo(this.body)) return false;
+    if (this.rules.auto || !this.race.running || !useTurbo(this.body, this.rules.turboCooldown)) return false;
     this.send({ t: 'turbo' });
     return true;
   }
 
   useItem() {
     const key = this.race.player.item;
-    if (!key || !this.race.running) return false;
+    if (this.rules.auto || !key || !this.race.running) return false;
     this.race.player.item = null;
     this.send({ t: 'item' });
     this.race.events.push({ type: 'item', duck: this.race.player, key });
     if (key === 'nitro') {
       this.body.nitro = ITEMS.nitro.duration;
       this.body.vs += 9;
+    } else if (key === 'shield') {
+      this.body.shield = this.race.player.shield = ITEMS.shield.duration;
+    } else if (key === 'shockwave') {
+      this.race.events.push({ type: 'shockwave', from: this.race.player, radius: ITEMS.shockwave.radius });
     }
     return true;
   }
@@ -251,14 +277,15 @@ export class Online {
     const { race, body } = this;
     const player = race.player;
     const racing = race.running;
-    const steer = this.#steer();
-    const drift = Boolean(race.input.drift);
-    if (this.phase === 'racing') this.#sendInput(steer, drift);
+    const { auto } = this.rules;
+    const steer = auto ? wander(this.pid, race.elapsed) : this.#steer();
+    const drift = !auto && Boolean(race.input.drift);
+    if (!auto && this.phase === 'racing') this.#sendInput(steer, drift);
 
     if (racing) {
       race.elapsed += dt;
       // 一有操作立即醒来，不等服务器回包
-      if (steer || drift) this.asleep = false;
+      if (auto || steer || drift) this.asleep = false;
       const level = stepBody(body, { steer, drift }, dt, this.distance, this.asleep);
       if (level) {
         player.kick = 1;
@@ -268,7 +295,7 @@ export class Online {
     Object.assign(player, {
       s: body.s, l: body.l, vs: racing ? body.vs : 0, vl: body.vl, drift: body.drift, driftCharge: body.driftT,
       boost: body.boost, boostMul: body.boostMul, turbo: body.turbo, nitro: body.nitro,
-      swirl: body.spin > 0 ? body.spin * 9 : 0, asleep: this.asleep
+      swirl: body.spin > 0 ? body.spin * 9 : 0, shield: body.shield, asleep: this.asleep && !auto
     });
     player.kick = Math.max(0, player.kick - dt * 3);
     race.cooldowns.turbo = body.turboCd;
@@ -291,6 +318,7 @@ export class Online {
       duck.turbo = t.flags & FLAG.turbo ? 0.3 : 0;
       duck.swirl = t.flags & FLAG.spin ? duck.swirl + dt * 9 : 0;
       duck.asleep = Boolean(t.flags & FLAG.asleep);
+      duck.shield = Math.max(0, (duck.shield ?? 0) - dt);
     }
     // 近景鸭群(含自己)互相推开，避免模型叠在一起
     separate(race.ducks, dt, (s) => halfAt(s, this.distance) - RACE.duckRadius);
@@ -322,4 +350,4 @@ export class Online {
 }
 
 // 联机赛场的机关布置(给 Race.resetOnline)
-export const onlineLayout = (distance) => ({ boxes: buildBoxes(distance), lairs: buildLairs(distance) });
+export const onlineLayout = (distance, rules) => ({ boxes: buildBoxes(distance, rules.boxSpacing), lairs: buildLairs(distance) });

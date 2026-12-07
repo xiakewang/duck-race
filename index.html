@@ -190,10 +190,12 @@
 
     <!-- 2. 右上角：账号 / 图鉴 / 任务签到 / 玩法说明 -->
     <nav id="lobby-tr" class="menu-only" aria-label="大厅功能">
-      <button type="button" class="glass-btn chip-btn" data-open="help"><b>?</b> 玩法说明</button>
-      <button type="button" class="glass-btn chip-btn" data-open="tasks">🎁 任务·签到<i id="task-dot" hidden></i></button>
-      <button type="button" class="glass-btn chip-btn" data-open="collection">📖 图鉴</button>
-      <button type="button" class="glass-btn chip-btn" data-open="account">👤 <span id="account-label">游客</span></button>
+      <button type="button" class="glass-btn chip-btn" data-open="help"><b>?</b><span>玩法说明</span></button>
+      <button type="button" class="glass-btn chip-btn" data-open="tasks"><b>🎁</b><span>任务·签到</span><i id="task-dot" hidden></i></button>
+      <button type="button" class="glass-btn chip-btn" data-open="collection"><b>📖</b><span>图鉴</span></button>
+      <button type="button" class="glass-btn chip-btn" data-open="leaderboard"><b>🏆</b><span>排行榜</span></button>
+      <button type="button" class="glass-btn chip-btn" id="lang-btn" data-no-i18n aria-label="Language / 语言"><b>🌐</b><span>中 / EN</span></button>
+      <button type="button" class="glass-btn chip-btn" data-open="account"><b>👤</b><span id="account-label" data-no-i18n>游客</span></button>
       <p id="champion-chip" hidden></p>
     </nav>
 
@@ -219,36 +221,14 @@
       </div>
     </div>
 
-    <!-- 4. 右下角：大号开始漂流主按钮 + 换装/DIY工坊 & 纯自然观赛次级按钮 -->
+    <!-- 4. 右下角：6 个模式入口 -->
     <div id="lobby-br" class="menu-only">
-      <div id="mode-picker" role="radiogroup" aria-label="游戏模式">
-        <button type="button" data-game-mode="classic" aria-pressed="true" title="20 只鸭 · 每 7 秒定时盲盒技能 · 水怪减半">🏁 经典竞速</button>
-        <button type="button" data-game-mode="brawl" aria-pressed="false" title="高密度人机 · 高频水怪 · 河面道具箱">💥 百鸭大乱斗</button>
-      </div>
-      <div class="lobby-sub-actions">
-        <button id="workshop-btn" class="glass-btn sub-btn" type="button" aria-expanded="false" aria-controls="workshop-drawer">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <circle cx="13.5" cy="6.5" r="0.8" fill="currentColor" />
-            <circle cx="17.5" cy="10.5" r="0.8" fill="currentColor" />
-            <circle cx="8.5" cy="7.5" r="0.8" fill="currentColor" />
-            <circle cx="6.5" cy="12.5" r="0.8" fill="currentColor" />
-            <path d="M12 2a10 10 0 0 0 0 20c1.4 0 2-.9 2-2 0-.5-.2-.9-.5-1.3-.3-.4-.5-.8-.5-1.3 0-1.1.9-2 2-2h2.3A4.7 4.7 0 0 0 22 10.7C22 5.9 17.5 2 12 2Z" />
-          </svg>
-          <span>换装 / DIY工坊</span>
-        </button>
-        <button id="start-btn" class="glass-btn sub-btn" type="button">🏁 <span>单机练习</span></button>
-      </div>
-      <div class="lobby-sub-actions">
-        <button id="private-btn" class="glass-btn sub-btn" type="button">👫 <span>好友私密房</span></button>
-        <button id="nature-start-btn" class="glass-btn sub-btn" type="button">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M2 12s3.8-7 10-7 10 7 10 7-3.8 7-10 7-10-7-10-7Z" />
-            <circle cx="12" cy="12" r="3" />
-          </svg>
-          <span>纯自然观赛</span>
-        </button>
-      </div>
-      <button id="global-btn" class="primary lobby-start" type="button">🌍 <span>每日全球大漂流</span></button>
+      <button id="match-btn" class="entry hot" type="button"><b>⚔️</b><span>真人匹配</span></button>
+      <button id="global-btn" class="entry hot" type="button"><b>🌍</b><span>每日全球大漂流</span></button>
+      <button id="start-btn" class="entry" type="button"><b>🏁</b><span>单机练习</span></button>
+      <button id="private-btn" class="entry" type="button"><b>👫</b><span>好友私密房</span></button>
+      <button id="nature-start-btn" class="entry" type="button"><b>👀</b><span>纯自然观赛</span></button>
+      <button id="workshop-btn" class="entry" type="button" aria-expanded="false" aria-controls="workshop-drawer"><b>🎨</b><span>换装 / DIY工坊</span></button>
     </div>
 
     <!-- 右侧滑出换装/DIY工坊半透明抽屉（默认完全收起） -->
@@ -265,8 +245,6 @@
 
       <div class="drawer-body">
         <div class="picker"><b>造型</b><div id="model-picker"></div></div>
-        <div class="picker"><b>赛程</b><div id="course-picker"></div></div>
-        <div class="picker"><b>数量</b><div id="count-picker"></div></div>
 
         <div class="tabs" role="tablist">
           <button type="button" role="tab" data-tab="special">✨ 特别限定</button>

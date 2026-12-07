@@ -10,6 +10,7 @@ const CORS = {
   'Access-Control-Allow-Headers': 'Content-Type,Authorization'
 };
 const json = (data, status = 200) => Response.json(data, { status, headers: CORS });
+const bearer = (request) => (request.headers.get('Authorization') ?? '').replace(/^Bearer /, '');
 
 export default {
   async fetch(request, env) {
@@ -17,7 +18,7 @@ export default {
     const path = url.pathname;
     if (request.method === 'OPTIONS') return new Response(null, { headers: CORS });
 
-    const ws = path.match(/^\/ws\/(g\d{1,9}|p\d{6})$/);
+    const ws = path.match(/^\/ws\/((?:g|mc|mb)\d{1,9}|p\d{6})$/);
     if (ws) return env.ROOM.get(env.ROOM.idFromName(ws[1])).fetch(request);
 
     if (!path.startsWith('/api/')) return env.ASSETS ? env.ASSETS.fetch(request) : new Response('DuckDrift API', { status: 404 });
@@ -26,9 +27,13 @@ export default {
     const ip = request.headers.get('CF-Connecting-IP') ?? 'local';
     try {
       if (request.method === 'GET') {
-        if (path === '/api/health') return json({ ok: true });
+        if (path === '/api/health') return json({ ok: true, country: request.headers.get('CF-IPCountry') ?? request.cf?.country ?? '' });
         if (path === '/api/champion') return json({ champion: await hub.champion() });
-        if (path === '/api/global') return json({ room: await hub.globalRoom() });
+        if (path === '/api/leaderboard') return json(await hub.leaderboard(bearer(request)));
+        if (path === '/api/open') {
+          const pool = { drift: 'g', classic: 'mc', brawl: 'mb' }[url.searchParams.get('mode')];
+          return pool ? json({ room: await hub.openRoom(pool) }) : json({ error: 'not found' }, 404);
+        }
         const room = path.match(/^\/api\/rooms\/(\d{6})$/);
         if (room) {
           const config = await hub.roomConfig(room[1]);
@@ -38,15 +43,16 @@ export default {
       }
 
       const body = await request.json().catch(() => ({}));
-      const token = (request.headers.get('Authorization') ?? '').replace(/^Bearer /, '');
+      const token = bearer(request);
       let result;
-      if (path === '/api/session') result = await hub.session(token, ip);
-      else if (path === '/api/register') result = await hub.register(token, body.nickname, body.password, body.progress, ip);
-      else if (path === '/api/login') result = await hub.login(token, body.nickname, body.password, ip);
+      if (path === '/api/session') result = await hub.session(token, body.device, ip, body.nickname);
+      else if (path === '/api/nickname') result = await hub.rename(token, body.nickname);
+      else if (path === '/api/password') result = await hub.setPassword(token, body.password);
+      else if (path === '/api/login') result = await hub.login(token, body.uid, body.password, ip);
       else if (path === '/api/progress') result = await hub.saveProgress(token, body.progress);
       else if (path === '/api/redeem') result = await hub.redeem(token, body.code, ip);
       else if (path === '/api/pick') result = await hub.pick(token, body.skin);
-      else if (path === '/api/invite') result = await hub.invite(token, body.code);
+      else if (path === '/api/invite/bind') result = await hub.bindInvite(token, body.code, body.device, ip);
       else if (path === '/api/rooms') result = await hub.createRoom(token, { distance: clampDistance(body.distance), max: clampMax(body.max) }, ip);
       else if (path === '/api/admin/codes') {
         if (!env.ADMIN_KEY || token !== env.ADMIN_KEY) return json({ error: 'unauthorized' }, 401);

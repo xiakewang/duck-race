@@ -1,17 +1,19 @@
 // 联机赛的确定性规则(纯函数，Worker 做权威模拟，客户端用同一份做本机预测)。
 // 一维赛道进度 s + 横向 l；无鸭间碰撞(万人同场没法两两算)。
-import { DRIFT, HANDLING, RACE, SKILLS, ITEMS, MONSTER } from '../config.js';
+import { DRIFT, HANDLING, RACE, SKILLS, ITEMS, MONSTER, BRAWL_COOLDOWN } from '../config.js';
 
 export const NET = {
   startS: 80,
   pace: 17.7,
   idlePace: 0.82,       // 自由漂流只有水流基础推力
   idleAfter: 10,        // 秒无操作 → 自由漂流
-  globalDistance: 4800,
+  driftDistance: 4800,  // 每日全球大漂流固定里程
+  matchDistance: 3600,  // 真人匹配固定里程
   qualify: 0.8,         // 完赛率达到 80% 即可领奖
   grace: 45,            // 首位冲线后再等这么久收场
   countdown: 3,
   lobby: { first: 15, extend: 2, max: 30, lockAt: 50, lock: 5 },
+  matchLobby: { first: 20, extend: 2, max: 45, lockAt: 100, lock: 5 },
   near: 60,             // AOI：每人只下发最近 60 名对手的完整状态
   farMax: 4000          // 远景轻量坐标上限(超过则等距抽样)
 };
@@ -25,6 +27,28 @@ const smoothstep = (x, a, b) => {
 
 export const finishS = (distance) => NET.startS + distance;
 
+// 房间名 → 玩法：g* 大漂流，mc*/mb* 真人匹配(经典/大乱斗)，p* 好友房
+export const roomMode = (name) => (name[0] === 'g' ? 'drift' : name.startsWith('mc') ? 'classic' : name.startsWith('mb') ? 'brawl' : 'private');
+export function rulesOf(mode) {
+  const brawl = mode === 'drift' || mode === 'brawl';
+  return {
+    auto: mode === 'drift',                          // 零操作：自然漂流 + 自动放技能
+    ranked: mode === 'classic' || mode === 'brawl',
+    brawl,                                           // 道具箱更密、冲刺冷却更短、鸭子互相弹开
+    boxSpacing: brawl ? 55 : 90,
+    turboCooldown: SKILLS.turbo.cooldown * (brawl ? BRAWL_COOLDOWN : 1)
+  };
+}
+// 大漂流里没人操控：让鸭子在水里轻轻摆动(前后端同一公式)
+export const wander = (pid, t) => Math.sin(t * 0.45 + pid * 2.399) * 0.2;
+
+// 道具箱开出的联机道具
+const ONLINE_ITEMS = [['ink', 0.3], ['shockwave', 0.25], ['shield', 0.2], ['nitro', 0.25]];
+export function rollOnlineItem(random = Math.random) {
+  let r = random();
+  return ONLINE_ITEMS.find(([, weight]) => (r -= weight) < 0)?.[0] ?? 'nitro';
+}
+
 // 与 Track.halfAt 一致：冲刺直道略窄
 export function halfAt(s, distance) {
   const k = smoothstep(s, NET.startS + distance * 0.855, NET.startS + distance * 0.885);
@@ -32,13 +56,13 @@ export function halfAt(s, distance) {
 }
 
 export const createBody = (s = NET.startS, l = 0) => ({
-  s, l, vs: 0, vl: 0, boost: 0, boostDur: 1, boostPower: 1, boostMul: 1, turbo: 0, turboCd: 0, nitro: 0, slow: 0, spin: 0, immune: 0,
+  s, l, vs: 0, vl: 0, boost: 0, boostDur: 1, boostPower: 1, boostMul: 1, turbo: 0, turboCd: 0, nitro: 0, slow: 0, spin: 0, immune: 0, shield: 0,
   drift: 0, driftT: 0, finished: false
 });
 
 // input: { steer: -1..1, drift: bool }；asleep 时一律视为零输入。返回本步触发的漂移喷射段位(0 表示没有)
 export function stepBody(d, input, dt, distance, asleep = false) {
-  for (const key of ['boost', 'turbo', 'turboCd', 'nitro', 'slow', 'spin', 'immune']) d[key] = Math.max(0, d[key] - dt);
+  for (const key of ['boost', 'turbo', 'turboCd', 'nitro', 'slow', 'spin', 'immune', 'shield']) d[key] = Math.max(0, d[key] - dt);
   const half = halfAt(d.s, distance) - RACE.duckRadius;
   const steer = asleep ? 0 : clamp(input.steer || 0, -1, 1);
   const drift = !asleep && Boolean(input.drift);
@@ -94,18 +118,18 @@ export function stepBody(d, input, dt, distance, asleep = false) {
   return level;
 }
 
-export function useTurbo(d) {
+export function useTurbo(d, cooldown = SKILLS.turbo.cooldown) {
   if (d.turboCd > 0 || d.finished) return false;
   d.turbo = SKILLS.turbo.duration;
-  d.turboCd = SKILLS.turbo.cooldown;
+  d.turboCd = cooldown;
   return true;
 }
 
 /* ---------------------------------------------------------------- 机关(按距离与开赛时间确定) */
 
-export function buildBoxes(distance) {
+export function buildBoxes(distance, spacing = 90) {
   const boxes = [];
-  for (let s = NET.startS + 75; s < finishS(distance) - 60; s += 90) {
+  for (let s = NET.startS + 75; s < finishS(distance) - 60; s += spacing) {
     const half = halfAt(s, distance) - 1.2;
     for (let i = 0; i < 4; i++) boxes.push({ s, l: (i / 3 - 0.5) * 2 * half });
   }
@@ -134,7 +158,7 @@ export function lairState(lair, t) {
 export const lairStrikes = (lair, t0, t1) => Math.floor((t1 + lair.phase - LAIR.warn) / LAIR.period) > Math.floor((t0 + lair.phase - LAIR.warn) / LAIR.period);
 
 export function grab(d, lair) {
-  if (d.finished || d.immune > 0 || Math.hypot(d.s - lair.s, d.l - lair.l) > MONSTER.radiusS) return false;
+  if (d.finished || d.immune > 0 || d.shield > 0 || Math.hypot(d.s - lair.s, d.l - lair.l) > MONSTER.radiusS) return false;
   d.s = Math.max(NET.startS, d.s - 18);
   d.vs = 0;
   d.boost = d.turbo = d.nitro = d.drift = d.driftT = 0;

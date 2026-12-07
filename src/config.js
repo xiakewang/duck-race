@@ -180,6 +180,16 @@ export const SKINS = {
   soda: special('海盐苏打', '#4fc8f0', 'linear-gradient(180deg,#2fb8f0,#f0fdff)', { couple: 'berry' })
 };
 
+// 奖励专属整套皮肤
+Object.assign(SKINS, {
+  twinstar: special('双子星航鸭', '#b9cdf2', 'linear-gradient(135deg,#eef4ff 30%,#8fb4ff 55%,#3b5bd6 80%,#cfe0ff)', {
+    hides: ['head', 'above'], lid: { color: '#7d93c9' }, beakMaterial: { color: '#dfe7f5', metalness: 0.9, roughness: 0.22, clearcoat: 1 }
+  }),
+  goldsaint: special('黄金圣斗鸭', '#f5c542', 'linear-gradient(135deg,#fff3b0 20%,#f5c542 45%,#b8801a 70%,#ffe58a)', {
+    hides: ['head', 'above', 'neck'], lid: { color: '#b8861f', metalness: 0.9 }, beakMaterial: { color: '#ffd25a', metalness: 1, roughness: 0.2, clearcoat: 0.8 }
+  })
+});
+
 export const SKIN_GROUPS = {
   special: Object.keys(SKINS).filter((k) => SKINS[k].special && !SKINS[k].couple && k !== 'diy'),
   couple: Object.keys(SKINS).filter((k) => SKINS[k].couple),
@@ -249,7 +259,8 @@ export const GEYSER = {
 // 问号箱道具
 export const ITEMS = {
   giant: { label: '巨无霸冲撞', icon: '🧪', duration: 4, scale: 2.8, multiplier: 1.4, fling: 1.6 },
-  ink: { label: '整蛊墨汁弹', icon: '🦑', rank: 3, splat: 3, blobs: 7 },
+  ink: { label: '整蛊墨汁弹', icon: '🦑', rank: 3 },
+  shield: { label: '泡泡护盾', icon: '🛡️', duration: 5 },
   soap: { label: '滑溜大肥皂', icon: '🧼', life: 14, spin: 1.5, face: 1.5, slow: 1.5 },
   shockwave: { label: '震荡冲击波', icon: '🌀', radius: 16, push: 16, stun: 1.0 },
   nitro: { label: '超级氮气', icon: '⚡️', duration: 2.8, multiplier: 2.3 },
@@ -297,8 +308,11 @@ export const ACCESSORIES = {
   headphones: { label: '电竞耳机', slot: 'head' },
   sprout: { label: '发芽小草', slot: 'head', anim: 'sway' },
   chef: { label: '大厨高帽', slot: 'head' },
-  // 每日全球大漂流冠军专属(见 catalog.js 的 EXCLUSIVE)
-  globalCrown: { label: '全球漂流皇冠', slot: 'head' }
+  // 以下由服务器权益决定(见 catalog.js 的 SERVER_REFS)
+  globalCrown: { label: '全球锦鲤皇冠', slot: 'head' },
+  flameCrown: { label: '烈焰王者皇冠', slot: 'head' },
+  warHelm: { label: '战神头盔', slot: 'head' },
+  silverWings: { label: '白银战翼', slot: 'back' }
 };
 
 // 造型/表情(键名与 DuckModels.MODELS 一致)
@@ -356,15 +370,9 @@ export const RACE = {
 
 // 赛程：长度(米)。默认标准 2200 m，约 60~75 秒
 export const COURSES = {
-  short: { label: '短途', length: 1200 },
-  standard: { label: '标准', length: 3000 },
-  marathon: { label: '马拉松', length: 6000 },
-  // 超长自然漂流：河道按需分段生成/回收，往返折叠式赛道把坐标限制在 ±5 km 内
-  ultra50: { label: '50 km 超长', length: 50000, ultra: true },
-  ultra100: { label: '100 km 超长', length: 100000, ultra: true },
-  // 下面两个不出现在赛程胶囊里，长度由纯自然观赛配置 / 联机房间现填
-  custom: { label: '自定义', length: 3000, hidden: true },
-  online: { label: '联机', length: 4800, startS: 80, online: true, hidden: true }
+  standard: { length: 3000 },   // 大厅背景与默认
+  custom: { length: 3000 },     // 单机练习 / 纯自然观赛现填
+  online: { length: 4800, startS: 80, online: true }
 };
 
 // 赛道分段(占全程比例)：起跑宽阔段 → 连续 S 弯漂移段 → 深渊激流段 → 冲刺直道
@@ -381,9 +389,8 @@ export const CLASSIC = {
   swapBonus: 0.7       // 排名靠后时「位置互换」权重额外倍率
 };
 export const isClassic = () => GAME.mode === 'classic';
-// 自然漂流的鸭子数量上限与可选档位(超长赛程可到 500 只)
+// 单机与观赛的鸭子数量上限
 export const DUCK_MAX = 500;
-export const DUCK_COUNTS = [80, 150, 300, 500];
 
 // 按赛程重写 RACE / MONSTER 的长度相关参数
 export function setCourse(key, count = RACE.duckCount) {
@@ -434,6 +441,9 @@ export function setCourse(key, count = RACE.duckCount) {
 }
 setCourse('standard', isClassic() ? CLASSIC.duckCount : CLASSIC.brawlCount);
 
+// 百鸭大乱斗：技能冷却缩短到这个比例(单机与联机一致)
+export const BRAWL_COOLDOWN = 0.45;
+
 export const SKILLS = {
   turbo: { cooldown: 6, duration: 2.2, multiplier: 1.7 },
   shock: { cooldown: 8, radius: 7, push: 11 }
@@ -448,6 +458,5 @@ export function applyUrlOverrides() {
   if (Object.hasOwn(SKINS, q.get('skin') ?? '')) PLAYER.skin = q.get('skin');
   if (q.has('acc')) PLAYER.accessories = q.get('acc').split(',').filter((a) => Object.hasOwn(ACCESSORIES, a));
   if (q.get('mode') === 'brawl' || q.get('mode') === 'classic') GAME.mode = q.get('mode');
-  if (Object.hasOwn(COURSES, q.get('course') ?? '') && !COURSES[q.get('course')].hidden) setCourse(q.get('course'), isClassic() ? CLASSIC.duckCount : CLASSIC.brawlCount);
   if (q.get('sign')) SIGN.text = q.get('sign').slice(0, 24);
 }

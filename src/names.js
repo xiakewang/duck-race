@@ -1,13 +1,23 @@
 // 人机鸭的趣味昵称
 import { random } from './rng.js';
-const BASE = [
+import { lang } from './i18n/locales.ts';
+
+const EN_BASE = [
+  'Waddles', 'Captain', 'Snooze', 'Sprinter', 'Nugget', 'Splash', 'Pickle', 'Biscuit', 'Mango', 'Turbo', 'Bubbles', 'Noodle',
+  'Pancake', 'Zoomer', 'Sunny', 'Pebble', 'Drifter', 'Puddles', 'Beans', 'Rocket', 'Muffin', 'Quackers', 'Comet', 'Marble',
+  'Toast', 'Peanut', 'Whisk', 'Ripple', 'momo', 'Kiki', 'Lucky', 'Mochi', 'Oreo', 'Duckie'
+];
+const EN_SUFFIX = ['', '', '', '', '2', 'Jr', '66', '_', 'Pro', 'XD', 'Go'];
+const ZH_BASE = [
   '脆皮大学生', '早八怨种', '在逃公主', '退堂鼓一级', '秋名山鸭神', '摸鱼大王', '干饭第一名', '熬夜冠军',
   '社恐本恐', '精神离职', '显眼包', '电子榨菜', 'i人鸭', 'e人鸭', '暴躁小鸭', '躺平艺术家',
   '再睡五分钟', '周一受害者', '嘴强王者', '快乐废物', '人间清醒', '尊嘟假嘟', '鸭梨山大', '打工魂',
   '浪里白条', '可达鸭', '一口奶酪', '糯米团子', '柠檬精', '佛系漂流', '肥皂受害者', '不想上班',
   'momo', 'Kiki', 'Lucky', 'Mochi', 'Oreo', 'Duckie'
 ];
-const SUFFIX = ['', '', '', '', '2号', '本鸭', '666', '_', '呀', '酱', 'Pro'];
+const ZH_SUFFIX = ['', '', '', '', '2号', '本鸭', '666', '_', '呀', '酱', 'Pro'];
+const BASE = lang === 'en' ? EN_BASE : ZH_BASE;
+const SUFFIX = lang === 'en' ? EN_SUFFIX : ZH_SUFFIX;
 
 export function randomNames(count) {
   const names = new Set();
@@ -30,7 +40,7 @@ export function randomNick(exclude = '') {
 }
 
 // 头顶吐槽气泡
-export const QUIPS = {
+const ZH_QUIPS = {
   crash: ['别挤呀！', '我晕了…', '看路啊喂！', '碰瓷是吧？', '转圈圈～'],
   soap: ['谁丢的肥皂！', '脚滑了！', '救命啊～', '不讲武德！'],
   giant: ['借过借过！', '本鸭来啦！', '让一让！', '无敌了！'],
@@ -45,3 +55,20 @@ export const QUIPS = {
   inked: ['😵 看不见！', '🦑 糊脸啦！', '眼前一片黑！', '谁关的灯？'],
   geyser: ['哇哦～', '上天啦！', '屁股好烫！', '我会飞了！']
 };
+
+const EN_QUIPS = {
+  crash: ['Stop pushing!', 'So dizzy…', 'Watch it!', 'Hey!', 'Spinning~'],
+  soap: ['Who dropped soap?!', 'Slipped!', 'Help~', 'Not fair!'],
+  giant: ['Coming through!', 'Here I am!', 'Make way!', 'Unstoppable!'],
+  boost: ['Liftoff!', 'Drift master!', 'Bye~', 'Woohoo!'],
+  zap: ['I am numb…', 'Who am I?', 'Bzzz!'],
+  flung: ['I can fly!', 'Way too big!', 'My duck life!'],
+  love: ['Wait for me~', 'Hugs!', 'Together!'],
+  swapUp: ['Thanks for the ride!', 'Mine now!', 'Free upgrade!', 'Where am I?'],
+  swapDown: ['Where am I?', 'Give it back!', 'No fair!', 'All that swimming…'],
+  swapFirst: ['Give me back 1st!'],
+  monster: ['Heeelp!'],
+  inked: ['😵 I can’t see!', '🦑 Splat!', 'So dark!', 'Lights out?'],
+  geyser: ['Whoa~', 'Up I go!', 'Hot hot!', 'Flying!']
+};
+export const QUIPS = lang === 'en' ? EN_QUIPS : ZH_QUIPS;

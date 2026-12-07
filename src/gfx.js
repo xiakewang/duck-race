@@ -8,9 +8,9 @@ export const gfx = {
   shadowMapSize: isIOS ? 1024 : 2048, // iOS 阴影贴图上限 1024(当前未启用实时阴影，仅作为安全上限)
   aniso: 4,
   mobile,
-  maxDpr: isIOS ? 1.5 : mobile ? 1.75 : 2, // iOS 固定上限 1.5；其余手机固定 1.75(不再动态降分辨率)；桌面上限 2
-  far: mobile ? 150 : 220, // 相机远裁剪面
-  fog: mobile ? [34, 96] : [42, 118], // 雾起止距离：手机收紧，远处河道/河怪淡出
+  maxDpr: isIOS || mobile ? 1.5 : 2, // 手机固定上限 1.5；桌面上限 2
+  far: 220, // 相机远裁剪面
+  fogDensity: mobile ? 0.012 : 0.0105, // 指数雾：远处河道/河怪融进天际线
   cull: mobile ? 100 : 125, // 鸭子渲染距离
   particles: mobile ? 840 : 1400 // 粒子上限(手机约少 40%)
 };

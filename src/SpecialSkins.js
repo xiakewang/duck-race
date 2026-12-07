@@ -9,6 +9,7 @@ import { COUTURE_MATERIALS, COUTURE_PARTS, coutureTrails } from './skins/couture
 import { CINEMA_MATERIALS, CINEMA_PARTS, cinemaTrails } from './skins/cinema.js';
 import { demonMaterial, demonParts, demonTrail } from './skins/demon.js';
 import { diyMaterial, diyParts, DIY_TRAILS } from './skins/diy.js';
+import { REWARD_PARTS, rewardTrails } from './skins/reward.js';
 import { DIY } from './Diy.js';
 
 /* ---------------------------------------------------------------- 身体材质 */
@@ -45,6 +46,23 @@ function shaderMaterial(key, params, time, surface, glow) {
 }
 
 const MATERIALS = {
+  // 流光银蓝宇航涂装
+  twinstar: (time) => shaderMaterial('twinstar', { color: '#c8d8f4', roughness: 0.2, metalness: 0.75, clearcoat: 1 }, time,
+    `float flow = fbm(vObj * 3.0 + vec3(uTime * 0.25, -uTime * 0.18, 0.0));
+     diffuseColor.rgb = mix(vec3(0.72, 0.8, 0.95), vec3(0.1, 0.24, 0.75), smoothstep(0.46, 0.62, flow));
+     float seam = smoothstep(0.035, 0.0, abs(fract(vObj.y * 3.4) - 0.5) - 0.012);
+     diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.06, 0.1, 0.28), seam * 0.8);`,
+    `float band = pow(max(0.0, sin((vObj.y * 1.4 + vObj.z) * 5.0 - uTime * 2.6)), 12.0);
+     totalEmissiveRadiance += vec3(0.35, 0.7, 1.0) * band * 0.9 + diffuseColor.rgb * 0.12 + vec3(0.3, 0.55, 1.0) * pow(facing, 2.5) * 0.7;`),
+
+  // 錾花金甲
+  goldsaint: (time) => shaderMaterial('goldsaint', { color: '#f2bd3a', roughness: 0.26, metalness: 1, clearcoat: 0.6 }, time,
+    `float scale = abs(fract(vObj.y * 5.0 + 0.5 * abs(fract(vObj.x * 4.0 + vObj.z * 4.0) - 0.5)) - 0.5);
+     diffuseColor.rgb *= 0.72 + 0.4 * smoothstep(0.02, 0.2, scale);
+     diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0, 0.92, 0.6), smoothstep(0.6, 0.8, fbm(vObj * 2.6)) * 0.45);`,
+    `float sweep = smoothstep(0.9, 1.0, sin((vObj.y + vObj.x * 0.6) * 4.0 - uTime * 2.2));
+     totalEmissiveRadiance += vec3(1.0, 0.82, 0.35) * sweep * 0.7 + diffuseColor.rgb * 0.16 + vec3(1.0, 0.7, 0.2) * pow(facing, 3.0) * 0.45;`),
+
   galaxy: (time) => shaderMaterial('galaxy', { color: '#1c1060', roughness: 0.18, metalness: 0.2, clearcoat: 1 }, time,
     `float neb = fbm(vObj * 3.2 + vec3(0.0, uTime * 0.12, 0.0));
      diffuseColor.rgb = mix(vec3(0.012, 0.006, 0.09), vec3(0.2, 0.03, 0.46), smoothstep(0.35, 0.72, neb));
@@ -98,7 +116,7 @@ const MATERIALS = {
 };
 
 const ALL_MATERIALS = { ...MATERIALS, ...ANIME_MATERIALS, ...REDO_MATERIALS, ...COUTURE_MATERIALS, ...CINEMA_MATERIALS, demon: demonMaterial, diy: diyMaterial };
-const ALL_PARTS = { ...ANIME_PARTS, ...REDO_PARTS, ...COUTURE_PARTS, ...CINEMA_PARTS, demon: demonParts };
+const ALL_PARTS = { ...ANIME_PARTS, ...REDO_PARTS, ...COUTURE_PARTS, ...CINEMA_PARTS, ...REWARD_PARTS, demon: demonParts };
 
 // model 供需要按造型对齐衣领的皮肤使用；贴图本身按皮肤名缓存复用
 export const createSpecialMaterial = (key, time, model) => ALL_MATERIALS[key](time, model);
@@ -194,7 +212,7 @@ const TRAILS = {
   soda: { rate: 13, make: () => ({ color: pick(['#35c8ff', '#9ae8ff', '#e0fbff']), shape: pick([SHAPE.bubble, SHAPE.bubble, SHAPE.heart]), size: 0.16 + Math.random() * 0.18, life: 1.1, vy: 0.7 + Math.random() * 0.7, vx: rand(0.5), vz: rand(0.5) }) }
 };
 
-Object.assign(TRAILS, animeTrails(SHAPE), redoTrails(SHAPE), coutureTrails(SHAPE), cinemaTrails(SHAPE), { demon: demonTrail(SHAPE) }, DIY_TRAILS(SHAPE));
+Object.assign(TRAILS, animeTrails(SHAPE), redoTrails(SHAPE), coutureTrails(SHAPE), cinemaTrails(SHAPE), rewardTrails(SHAPE), { demon: demonTrail(SHAPE) }, DIY_TRAILS(SHAPE));
 
 // 装备的拖尾优先；没装备时用皮肤自带尾流(DIY 鸭由工坊里的拖尾槽决定)
 export const trailKeyOf = (duck) => {

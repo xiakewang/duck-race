@@ -15,16 +15,19 @@
 //   成就：ninja 疾风忍鸭、knight 暗夜骑士鸭、ironduck 红金动力鸭、strawhat 热血草帽鸭、swordsman 市松剑客鸭、
 //         mecha 赛博机甲鸭、golden 燃金爆发鸭、berry 草莓奶昔、soda 海盐苏打
 //   集色礼盒：disco 迪斯科镜球鸭、stained 彩绘玻璃鸭(礼盒从全部未拥有的免费皮肤里随机)
-// 【邀请解锁】porcelain 青花瓷釉(邀请 3 人)；DIY「保存并出战」(邀请 2 人或 DIY 卡密)
-// 【配饰 · 15 + 拖尾 · 6】
+// 【邀请解锁】twinstar 双子星航鸭(邀请 1 人)、porcelain 青花瓷釉(3 人)；DIY「保存并出战」(2 人或 DIY 卡密)
+// 【配饰与拖尾】
 //   7日签到(第1~6天)：墨镜、彩虹泡泡拖尾、竹蜻蜓、像素墨镜、烈焰火星拖尾、小皇冠
 //   成就：救生圈、天使光环、恶魔角、大金链子、锦鲤七彩流光拖尾
 //   日常任务随机池：荷叶帽、发芽小草、头顶咸鱼、大厨高帽、牛仔帽、电竞耳机、潜水护目镜、
 //                  金元宝拖尾、荧光代码雨拖尾、暗黑烟雾拖尾
-// 【大漂流专属 · 不可用焕新券兑换】全球漂流皇冠、鎏金拖尾(冠军)、巅峰冲浪者拖尾(前 1% / 前 10)
+// 【服务器权益 · 不可随机掉落或兑换】全球锦鲤皇冠(大漂流第 1)；
+//   每日积分榜 24 小时限时：烈焰王者皇冠 + 赤金流光(第 1)、白银战翼(第 2~10)；
+//   总积分永久解锁：星尘航迹(500)、战神头盔(2000)、黄金圣斗鸭(5000)
 // 质感(7 种)与造型(4 种)不上锁；DIY 工坊内部件(帽子/眼部/背饰)随工坊开放，其中冠军王冠、锦鲤流光按拥有情况解锁。
 // ────────────────────────────────────────────────────────────────
 import { SKINS, ACCESSORIES, SKIN_GROUPS } from './config.js';
+import { MILESTONES, DRIFT_REWARD } from './net/rank.js';
 
 export const TRAILS = {
   bubbles: { label: '彩虹泡泡', icon: '🫧' },
@@ -33,35 +36,54 @@ export const TRAILS = {
   code: { label: '荧光代码雨', icon: '🟩' },
   smoke: { label: '暗黑烟雾', icon: '🌫️' },
   koi: { label: '锦鲤七彩流光', icon: '🌈' },
-  gilded: { label: '鎏金拖尾', icon: '✨' },
-  surfer: { label: '巅峰冲浪者', icon: '🏄' }
+  stardust: { label: '星尘航迹', icon: '🌌' },
+  crimson: { label: '赤金流光', icon: '☄️' }
 };
 
 export const ACC_ICONS = {
   cowboyHat: '🤠', crown: '👑', leaf: '🍃', horns: '😈', halo: '😇', sunglasses: '🕶️', pixelShades: '👓', chain: '📿',
-  swimRing: '🛟', propeller: '🚁', goggles: '🥽', fish: '🐟', headphones: '🎧', sprout: '🌱', chef: '🧑‍🍳', globalCrown: '🏆'
+  swimRing: '🛟', propeller: '🚁', goggles: '🥽', fish: '🐟', headphones: '🎧', sprout: '🌱', chef: '🧑‍🍳', globalCrown: '🏆',
+  flameCrown: '🔥', warHelm: '⛑️', silverWings: '🪽'
 };
 
 export const PAID_CP = ['demon', 'angel'];
 export const PAID_LIMITED = ['galaxy', 'magma', 'ghost', 'koi', 'eva', 'blackgold', 'dunhuang', 'vangogh', 'mermaid', 'ukiyo', 'astronaut', 'amber', 'monkey', 'talisman', 'wizard', 'matrix', 'captain', 'kaiju'];
 export const PAID_SKINS = [...PAID_CP, ...PAID_LIMITED];
-export const SINGLE_PRICE = '¥0.99 / $0.99';
 
+// 卡密类型 → 发放内容(价格与购买链接见 src/config/shop.ts)
 export const PACKS = {
-  pack3: { label: '3 款起购包', price: '¥2.99 / $2.99', vouchers: 3, desc: '得 3 张限定皮肤自选券' },
-  pack6: { label: '买5送1豪华包', price: '¥4.99 / $4.99', vouchers: 6, desc: '得 6 张限定皮肤自选券' },
-  cp: { label: '情侣 CP 双人包', price: '¥1.99 / $1.99', unlock: PAID_CP, desc: '直接解锁 暗夜恶魔 + 圣光天使' },
-  diy: { label: 'DIY 专属卡密', price: '', diy: true, desc: '解锁 DIY「保存并出战」' }
+  pack3: { vouchers: 3 },
+  pack6: { vouchers: 6 },
+  cp: { unlock: PAID_CP },
+  diy: { diy: true }
 };
 
 export const BASE_COLORS = SKIN_GROUPS.normal;
 export const STARTER_COLORS = ['classic', 'strawberry', 'seasalt'];
 
-export const INVITE = { diy: 2, porcelain: 3 };
-export const INVITE_GIFT = { colorTickets: 1, refreshTickets: 1 };
+// 邀请：达到人数解锁皮肤/功能；受邀人立得焕新券；邀请人从第 2 位起每位再得焕新券(奖励到第 cap 位为止)
+export const INVITE = { twinstar: 1, diy: 2, porcelain: 3, gift: 2, bonus: 1, cap: 10 };
 
-// 大漂流专属：永不进随机池、不可兑换
-export const EXCLUSIVE = ['acc:globalCrown', 'trail:gilded', 'trail:surfer'];
+// 邀请码字符集：剔除易混淆的 0 O 1 I L
+export const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+
+export const TEMP_REFS = ['acc:flameCrown', 'trail:crimson', 'acc:silverWings'];
+export const REWARD_SKINS = ['twinstar', 'goldsaint'];
+// 由服务器权益决定的外观：永不进随机池、不可兑换
+export const SERVER_REFS = [DRIFT_REWARD.crown, ...TEMP_REFS, ...MILESTONES.map((m) => m.ref), 'skin:twinstar', 'skin:porcelain', ...PAID_SKINS.map((id) => `skin:${id}`)];
+
+// 服务器权益判定(客户端 owns 与 Worker 的报名外观校验共用)。返回 null 表示不归服务器管
+export function entitled(ref, ent, now = Date.now()) {
+  if (ref === 'skin:diy') return Boolean(ent.diy) || ent.invites >= INVITE.diy;
+  if (!SERVER_REFS.includes(ref)) return null;
+  if (ref === 'skin:porcelain') return ent.invites >= INVITE.porcelain;
+  if (ref === 'skin:twinstar') return ent.invites >= INVITE.twinstar;
+  if (ref === DRIFT_REWARD.crown) return ent.exclusive.includes(ref);
+  if (TEMP_REFS.includes(ref)) return (ent.temp?.[ref] ?? 0) > now;
+  const milestone = MILESTONES.find((m) => m.ref === ref);
+  if (milestone) return (ent.total ?? 0) >= milestone.points;
+  return ent.paid.includes(ref.slice(5));
+}
 
 export const CHECKIN = ['acc:sunglasses', 'trail:bubbles', 'acc:propeller', 'acc:pixelShades', 'trail:flame', 'acc:crown', 'skin:inkwash'];
 
@@ -94,7 +116,7 @@ export const ACHIEVEMENTS = [
 ];
 
 export const BOX_SKINS = ['disco', 'stained']; // 标签为「集色礼盒」的两款
-export const FREE_SKINS = Object.keys(SKINS).filter((k) => SKINS[k].special && k !== 'diy' && k !== 'porcelain' && !PAID_SKINS.includes(k));
+export const FREE_SKINS = Object.keys(SKINS).filter((k) => SKINS[k].special && k !== 'diy' && !SERVER_REFS.includes(`skin:${k}`));
 
 export const refOfSkin = (key) => (SKINS[key].special ? `skin:${key}` : `color:${key}`);
 export const parseRef = (ref) => {
@@ -112,10 +134,14 @@ export function labelOf(ref) {
 // 来源标签(卡片右上角)与一句话获取方式
 export function sourceOf(ref) {
   const { kind, id } = parseRef(ref);
-  if (ref === 'acc:globalCrown' || ref === 'trail:gilded') return { tag: '大漂流冠军', hint: '每日全球大漂流第 1 名', go: 'global' };
-  if (ref === 'trail:surfer') return { tag: '大漂流前1%', hint: '每日全球大漂流前 1% 或前 10 名', go: 'global' };
+  if (ref === DRIFT_REWARD.crown) return { tag: '锦鲤冠军', hint: '每日全球大漂流第 1 名', go: 'global' };
+  if (ref === 'acc:flameCrown' || ref === 'trail:crimson') return { tag: '日榜第1', hint: '每日积分榜第 1 名，次日发放，限时 24 小时', go: 'leaderboard' };
+  if (ref === 'acc:silverWings') return { tag: '日榜前10', hint: '每日积分榜第 2~10 名，次日发放，限时 24 小时', go: 'leaderboard' };
+  const milestone = MILESTONES.find((m) => m.ref === ref);
+  if (milestone) return { tag: `总分${milestone.points}`, hint: `真人匹配总积分达到 ${milestone.points} 永久解锁`, go: 'leaderboard' };
+  if (ref === 'skin:twinstar') return { tag: '邀请好友专属', hint: `邀请 ${INVITE.twinstar} 位好友填写你的邀请码`, go: 'invite' };
   if (ref === 'skin:diy') return { tag: '邀请解锁', hint: `邀请 ${INVITE.diy} 位好友，或输入 DIY 专属卡密`, go: 'diy' };
-  if (ref === 'skin:porcelain') return { tag: '邀请解锁', hint: `累计邀请 ${INVITE.porcelain} 位好友注册`, go: 'account' };
+  if (ref === 'skin:porcelain') return { tag: '邀请解锁', hint: `累计邀请 ${INVITE.porcelain} 位好友注册`, go: 'invite' };
   if (kind === 'skin' && PAID_SKINS.includes(id)) return { tag: PAID_CP.includes(id) ? 'CP限定' : '自选限定', hint: '用限定皮肤自选券解锁(卡密兑换)', go: 'shop' };
   const day = CHECKIN.indexOf(ref);
   if (day >= 0) return { tag: '7日签到', hint: `连续签到第 ${day + 1} 天`, go: 'checkin' };
@@ -137,9 +163,9 @@ export function allRefs() {
   };
 }
 
-// 可用「潮流焕新券」兑换：免费颜色、配饰/拖尾、免费整套皮肤(付费款、邀请款、大漂流专属除外)
+// 可用「潮流焕新券」兑换：免费颜色、配饰/拖尾、免费整套皮肤(服务器权益款除外)
 export function exchangeable(ref) {
   const { kind, id } = parseRef(ref);
-  if (EXCLUSIVE.includes(ref)) return false;
+  if (SERVER_REFS.includes(ref)) return false;
   return kind === 'skin' ? FREE_SKINS.includes(id) : true;
 }

@@ -1,14 +1,18 @@
-// 大厅的弹窗与面板：任务签到、图鉴、商店兑换、账号邀请、玩法说明、DIY 解锁、集色礼盒、
-// 纯自然配置、好友房入口，以及联机热身水域面板。
-import { SKINS, DUCK_MAX } from './config.js';
+// 大厅的弹窗与面板：任务签到(含好友邀请)、图鉴、商店兑换、账号、排行榜、玩法说明、
+// 各模式的开局配置(真人匹配 / 单机练习 / 好友房 / 纯自然)，以及联机热身水域面板。
+import { SKINS, DUCK_MAX, ITEMS, CLASSIC } from './config.js';
 import {
-  TRAILS, ACC_ICONS, PACKS, PAID_SKINS, SINGLE_PRICE, CHECKIN, INVITE, labelOf, parseRef, sourceOf, allRefs, exchangeable
+  TRAILS, ACC_ICONS, PAID_SKINS, CHECKIN, INVITE, labelOf, parseRef, sourceOf, allRefs, exchangeable
 } from './catalog.js';
 import {
   state, owns, canUseDiy, onProfileChange, checkinStatus, checkin, dailyList, claimDaily, achievementList, claimAchievement,
-  openColorBox, claimInviteGift, useColorTicket, useRefreshTicket, hasClaimable, colorCount, lockedColors
+  openColorBox, useColorTicket, useRefreshTicket, hasClaimable, colorCount, lockedColors
 } from './profile.js';
-import { net, api, register, login, logout, redeem, pickSkin, useInviteCode, refreshSession } from './net/api.js';
+import { net, api, login, logout, setPassword, knownPassword, suggestPassword, redeem, pickSkin, bindInvite, refreshSession } from './net/api.js';
+import { t } from './i18n/locales.ts';
+import { RANKED, MILESTONES, HALL, TEMP_HOURS, DRIFT_REWARD, dailyReward } from './net/rank.js';
+import { NET } from './net/sim.js';
+import { PRODUCTS, detectRegion, isPlaceholder } from './config/shop.ts';
 
 const $ = (id) => document.getElementById(id);
 
@@ -27,17 +31,28 @@ const swatchOf = (ref) => {
   if (kind === 'skin' || kind === 'color') return h('i.dot', { style: `background:${SKINS[id].swatch ?? SKINS[id].body}` });
   return h('i.emoji', {}, kind === 'acc' ? ACC_ICONS[id] ?? '🎀' : TRAILS[id].icon);
 };
+const skinDot = (skin) => swatchOf(`skin:${SKINS[skin] ? skin : 'classic'}`);
 
+const clampInt = (value, min, max, fallback) => Math.min(max, Math.max(min, Math.round(Number(value)) || fallback));
 export const parseNames = (text) => text.split(/[\n,，、;；\t]+/).map((s) => s.trim().slice(0, 8)).filter(Boolean).slice(0, DUCK_MAX);
 
+const MODE_NAMES = { classic: '经典竞速', brawl: '百鸭大乱斗' };
+// 打开后不因档案变化重绘的视图(里面有正在输入的内容)
+const FORM_VIEWS = ['account', 'nature', 'private', 'practice', 'shop', 'diy'];
+
 export class Meta {
-  // actions: toast, equip(ref), openDiy(), startGlobal(), createRoom({distance,max}), joinRoom(code), startNature({count,distance,names}), changed()
+  // actions: toast, equip(ref), startDrift(), startMatch(mode), startPractice({mode,count,distance}),
+  //          createRoom({distance,max}), joinRoom(code), startNature({count,distance,names}), changed()
   constructor(actions) {
     this.actions = actions;
     this.view = null;
     this.filter = 'all';
     this.taskTab = 'daily';
+    this.boardTab = 'day';
+    this.board = null;
     this.nature = { count: 80, distance: 3000, names: '' };
+    this.practice = { mode: 'classic', count: CLASSIC.duckCount, distance: 3000 };
+    this.room_ = { distance: 3000, max: 8 };
     this.invitePrefill = '';
 
     for (const button of document.querySelectorAll('[data-open]')) button.addEventListener('click', () => this.open(button.dataset.open));
@@ -52,13 +67,14 @@ export class Meta {
 
   open(view, arg) {
     // 来源跳转的别名
-    if (view === 'checkin' || view === 'daily' || view === 'achievements') {
-      this.taskTab = view === 'achievements' ? 'achievements' : 'daily';
+    const tab = { checkin: 'daily', daily: 'daily', achievements: 'achievements', invite: 'invite' }[view];
+    if (tab) {
+      this.taskTab = tab;
       view = 'tasks';
     }
     if (view === 'global') {
       this.close();
-      this.actions.startGlobal();
+      this.actions.startDrift();
       return;
     }
     this.view = view;
@@ -66,6 +82,7 @@ export class Meta {
     $('modal').hidden = false;
     this.render();
     $('modal-body').scrollTop = 0;
+    if (view === 'leaderboard') this.#loadBoard();
   }
 
   close() {
@@ -86,9 +103,8 @@ export class Meta {
   // 档案变化：红点、账号名、当前弹窗
   refresh() {
     $('task-dot').hidden = !hasClaimable();
-    $('account-label').textContent = state.ent.registered ? state.ent.nickname : '游客';
-    // 正在输入的表单不重绘，免得把字清掉
-    if (!['account', 'nature', 'private'].includes(this.view)) this.render();
+    $('account-label').textContent = `${state.ent.hall ? '🏅' : ''}${state.ent.nickname || t('游客')}`;
+    if (!FORM_VIEWS.includes(this.view) && !(this.view === 'tasks' && this.taskTab === 'invite')) this.render();
     this.actions.changed();
   }
 
@@ -97,7 +113,7 @@ export class Meta {
       const { champion } = await api('champion');
       const chip = $('champion-chip');
       chip.hidden = !champion;
-      if (champion) chip.textContent = `👑 大漂流冠军：${champion.name}`;
+      if (champion) chip.replaceChildren('👑 今日锦鲤冠军：', h('span', {}, champion.name), skinDot(champion.skin));
     } catch {
       // 离线就不展示
     }
@@ -128,21 +144,38 @@ export class Meta {
     return h(`button.mini-btn${cls ? `.${cls}` : ''}`, { onclick, disabled }, label);
   }
 
+  #seg(options, current, pick) {
+    return h('div.seg', {}, options.map(([key, label]) => h('button', { onclick: () => pick(key), ariaPressed: String(current === key) }, label)));
+  }
+
+  // 数字输入框 + 快捷预设，值写进 config[key]
+  #number(config, key, min, max, presets, unit) {
+    const input = h('input', {
+      type: 'number', min, max, value: config[key], inputMode: 'numeric',
+      oninput: (e) => (config[key] = Number(e.target.value)),
+      onchange: (e) => (e.target.value = config[key] = clampInt(config[key], min, max, min))
+    });
+    const buttons = h('div.seg', {}, presets.map((v) => h('button', { onclick: () => (input.value = config[key] = v) }, `${v}${unit}`)));
+    return { input, nodes: [buttons, input] };
+  }
+
   #tickets() {
     return h('p.tickets', {}, `🎫 自选券 ${state.ent.vouchers}　♻️ 焕新券 ${state.progress.refreshTickets}　🎨 配色券 ${state.progress.colorTickets}`);
   }
 
-  /* ---------------------------------------------------------------- 任务 / 签到 */
+  /* ---------------------------------------------------------------- 任务 / 签到 / 邀请 */
 
   view_tasks() {
-    const tabs = h('div.seg', {}, [['daily', '签到·日常'], ['achievements', '成就']].map(([key, label]) =>
-      h('button', { onclick: () => ((this.taskTab = key), this.render()), ariaPressed: String(this.taskTab === key) }, label)));
+    const tabs = this.#seg([['daily', '签到·日常'], ['achievements', '成就'], ['invite', '🎀 好友邀请']], this.taskTab, (key) => {
+      this.taskTab = key;
+      this.render();
+    });
+    if (this.taskTab === 'invite') return ['🎁 任务与签到', [tabs, this.#invitePanel()]];
     const task = (t, claim) => h('div.task', {},
       h('div', {}, h('b', {}, t.label), h('small', {}, `${t.value}/${t.goal} · 奖励：${t.rewardText}`)),
       this.#button(t.claimed ? '已领' : '领取', () => this.#say(claim(t.id)), t.done && !t.claimed ? 'hot' : '', !t.done || t.claimed));
 
     const out = [tabs, this.#tickets()];
-    if (state.ent.invitedBy && !state.progress.inviteGift) out.push(this.#button('🎀 领取受邀新人礼', () => this.#say(claimInviteGift()), 'hot'));
     if (state.progress.colorBox === 1) out.push(this.#button('🎁 开启集色礼盒', () => this.open('giftbox'), 'hot'));
 
     if (this.taskTab === 'daily') {
@@ -166,6 +199,32 @@ export class Meta {
     return ['🎁 任务与签到', out];
   }
 
+  #invitePanel() {
+    const { ent } = state;
+    if (!net.online || !ent.inviteCode) return h('p.note.warn', {}, '当前连不上联机服务器，邀请码暂时不可用。');
+    const link = `${location.origin}${location.pathname}?invite=${ent.inviteCode}`;
+    const share = `来小黄鸭漂流赛和我比一场！填我的邀请码 ${ent.inviteCode} 立得潮流焕新券 +${INVITE.gift}：${link}`;
+    const unlock = (title, need, ref, done) => h('div.task', {},
+      h('div', {}, h('b', {}, title), h('small', {}, `邀请 ${need} 位 · ${Math.min(ent.invites, need)}/${need}`)),
+      done && ref ? this.#button('穿戴', () => (this.actions.equip(ref), this.actions.toast(`已穿戴【${labelOf(ref)}】`))) : h('span', {}, done ? '✅' : '🔒'));
+    const code = h('input', { placeholder: '输入好友邀请码', maxLength: 6, value: this.invitePrefill, autocomplete: 'off' });
+    return [
+      h('div.invite', {}, h('small', {}, '我的专属邀请码'), h('strong', {}, ent.inviteCode),
+        this.#button('复制邀请文案+链接', () => this.#copy(share), 'hot')),
+      h('p', {}, `已成功邀请 ${ent.invites} 位好友`),
+      unlock('【邀请好友专属】双子星航鸭', INVITE.twinstar, 'skin:twinstar', owns('skin:twinstar')),
+      unlock('DIY 工坊「保存并出战」', INVITE.diy, null, canUseDiy()),
+      unlock('青花瓷釉限定皮肤', INVITE.porcelain, 'skin:porcelain', owns('skin:porcelain')),
+      h('p.note', {}, `从第 2 位起，每新增 1 位好友再得潮流焕新券 +${INVITE.bonus}(奖励到第 ${INVITE.cap} 位为止)。`),
+      h('h3', {}, '输入好友邀请码'),
+      ent.invitedBy
+        ? h('div.task', {}, h('b', {}, '✅ 已绑定好友邀请码'))
+        : h('div.form-row', {}, code, this.#button('确认绑定', () => this.#run(async () => (await bindInvite(code.value)).join(' · ')), 'hot')),
+      h('p.note', {}, `填写成功立得潮流焕新券 +${INVITE.gift}。每个账号终身只能填 1 次，可以和好友互填；同一设备或同一网络无效。`),
+      this.#button('刷新邀请人数', () => this.#run(refreshSession, '已刷新'))
+    ];
+  }
+
   view_giftbox() {
     if (state.progress.colorBox !== 1) return ['🎁 集色礼盒', h('p', {}, '礼盒已经开过啦。')];
     return ['🎁 集色礼盒', h('div.center', {},
@@ -184,8 +243,10 @@ export class Meta {
   view_collection() {
     const groups = [['skin', '限定整套皮肤'], ['color', '基础配色'], ['acc', '头饰 · 眼部 · 配饰'], ['trail', '拖尾']];
     const refs = allRefs();
-    const filters = h('div.seg', {}, [['all', '全部'], ['owned', '已拥有'], ['locked', '未解锁']].map(([key, label]) =>
-      h('button', { onclick: () => ((this.filter = key), this.render()), ariaPressed: String(this.filter === key) }, label)));
+    const filters = this.#seg([['all', '全部'], ['owned', '已拥有'], ['locked', '未解锁']], this.filter, (key) => {
+      this.filter = key;
+      this.render();
+    });
     const card = (ref) => {
       const have = owns(ref);
       const source = sourceOf(ref);
@@ -212,10 +273,28 @@ export class Meta {
 
   /* ---------------------------------------------------------------- 商店 / 兑换 */
 
+  #redeemRow(placeholder) {
+    const input = h('input', { placeholder, maxLength: 20, autocomplete: 'off' });
+    return h('div.form-row.redeem', {}, input, this.#button('激活', () => this.#run(() => redeem(input.value)), 'hot'));
+  }
+
+  // 按地区只给出一个购买渠道
+  #product(product, region) {
+    const cn = region === 'cn';
+    const url = cn ? product.mianbaoduo : product.gumroad;
+    return h(`div.pack${product.featured ? '.featured' : ''}`, {},
+      product.featured && h('small.badge', {}, '主推'),
+      h('b', {}, product.title),
+      h('strong', {}, cn ? product.cny : product.usd),
+      h('small', {}, product.desc),
+      this.#button(cn ? '前往面包多购买' : 'Buy on Gumroad', () => {
+        if (isPlaceholder(url)) this.actions.toast('商品即将上架，敬请期待');
+        else window.open(url, '_blank', 'noopener');
+      }, 'hot'));
+  }
+
   view_shop(wanted) {
-    const input = h('input', { placeholder: '输入卡密，如 ABCD-EFGH-JKLM', maxLength: 20, autocomplete: 'off' });
-    const submit = this.#button('兑换', () => this.#run(() => redeem(input.value)), 'hot');
-    const packs = Object.values(PACKS).map((p) => h('div.pack', {}, h('b', {}, p.label), h('strong', {}, p.price || '卡密'), h('small', {}, p.desc)));
+    const region = detectRegion(net.country);
     const pool = PAID_SKINS.map((id) => {
       const ref = `skin:${id}`;
       const have = owns(ref);
@@ -226,129 +305,237 @@ export class Meta {
           : this.#button('用 1 张券', () => this.#run(() => pickSkin(id), `已解锁【${labelOf(ref)}】`), state.ent.vouchers ? 'hot' : '', !state.ent.vouchers)));
     });
     return ['🎫 卡密兑换 · 限定皮肤自选', [
+      this.#redeemRow('粘贴兑换码，如 ABCD-EFGH-JKLM'),
       this.#tickets(),
-      h('p.note', {}, `单款基准价 ${SINGLE_PRICE}，不单独售卖；用卡密换自选券后任意挑选。卡密请向发行方购买。`),
-      h('div.packs', {}, packs),
-      h('div.form-row', {}, input, submit),
       !net.online && h('p.note.warn', {}, '当前连不上联机服务器，暂时无法兑换。'),
-      !state.ent.registered && h('p.note', {}, '提示：游客的权益只绑在这台设备的浏览器上，建议先注册账号。'),
+      h('p.note', {}, '付款后拿到兑换码，粘贴到上面的输入框即可到账。'),
+      h('div.packs', {}, PRODUCTS.map((p) => this.#product(p, region))),
       h('h3', {}, '自选池(20 款)'),
-      h('div.cards', {}, pool)
+      h('div.cards', {}, pool),
+      h('p.note.warn', {}, '建议在兑换皮肤前点击个人头像复制保存您的 UID 与密码，防止更换设备后资产丢失。')
     ]];
   }
 
-  /* ---------------------------------------------------------------- 账号 / 邀请 */
+  /* ---------------------------------------------------------------- 账号 */
 
+  // 个人名片：UID、昵称、密码、换设备登录
   view_account() {
     const { ent } = state;
-    if (!ent.registered) {
-      const name = h('input', { placeholder: '昵称(2~8 字)', maxLength: 8, autocomplete: 'username' });
-      const pass = h('input', { placeholder: '密码(至少 4 位)', type: 'password', maxLength: 64, autocomplete: 'current-password' });
-      const submit = (task, ok) => this.#run(async () => {
-        await task(name.value, pass.value);
-        // 邀请链接进来的，注册成功后自动填码
-        if (this.invitePrefill && !state.ent.invitedBy) await useInviteCode(this.invitePrefill).catch((e) => this.actions.toast(e.message));
-      }, ok);
-      return ['👤 账号', [
-        h('p', {}, '你现在是游客。注册只要昵称和密码，本机的皮肤、券和任务进度原样带走。'),
-        this.invitePrefill && h('p.note', {}, `已带上好友邀请码 ${this.invitePrefill}，注册后可领新人礼。`),
-        !net.online && h('p.note.warn', {}, '当前连不上联机服务器，暂时无法注册或登录。'),
-        name, pass,
-        h('div.form-row', {}, this.#button('注册(升级当前游客)', () => submit(register, '注册成功'), 'hot'), this.#button('已有账号，登录', () => submit(login, '欢迎回来'))),
-        h('p.note', {}, '暂无找回密码功能，请记好。')
-      ]];
-    }
-    const link = `${location.origin}${location.pathname}?invite=${ent.inviteCode}`;
-    const code = h('input', { placeholder: '填写好友的邀请码', maxLength: 6, value: this.invitePrefill, autocomplete: 'off' });
-    return ['👤 账号', [
-      h('p', {}, `昵称：${ent.nickname}`),
-      h('div.invite', {}, h('small', {}, '我的邀请码'), h('strong', {}, ent.inviteCode),
-        this.#button('复制邀请链接', () => this.#copy(link), 'hot')),
-      h('p', {}, `已邀请 ${ent.invites} 位好友注册`),
-      h('div.task', {}, h('div', {}, h('b', {}, 'DIY 工坊「保存并出战」'), h('small', {}, `邀请 ${INVITE.diy} 位(或 DIY 卡密)`)), h('span', {}, canUseDiy() ? '✅' : '🔒')),
-      h('div.task', {}, h('div', {}, h('b', {}, '青花瓷釉限定皮肤'), h('small', {}, `邀请 ${INVITE.porcelain} 位`)), h('span', {}, owns('skin:porcelain') ? '✅' : '🔒')),
-      !ent.invitedBy && h('div.form-row', {}, code, this.#button('领新人礼', () => this.#run(() => useInviteCode(code.value), '邀请码已填写，去「任务·签到」领新人礼'))),
+    const known = knownPassword();
+    if (!net.online) return ['👤 个人名片', [h('p.note.warn', {}, '当前连不上联机服务器，账号功能暂时不可用。')]];
+
+    const name = h('input', { value: ent.nickname, maxLength: 8, autocomplete: 'off' });
+    const pass = h('input', { placeholder: '密码(至少 4 位)', type: 'password', maxLength: 64, autocomplete: 'new-password' });
+    const uid = h('input', { placeholder: '专属 UID(6 位数字)', maxLength: 6, inputMode: 'numeric', autocomplete: 'username' });
+    const key = h('input', { placeholder: '账号密码', type: 'password', maxLength: 64, autocomplete: 'current-password' });
+
+    return ['👤 个人名片', [
+      h('div.uid-card', {},
+        h('b.uid', {}, `UID: ${ent.uid}`),
+        this.#button('📋 一键复制账号凭证', () => this.#copyCredential(), 'hot'),
+        h('small', {}, ent.hasPassword ? '换设备时用 UID 和密码登录。' : '还没设密码：点复制时会自动生成一个。')),
+      ent.hall && h('p', {}, h('span.hall', {}, '殿堂十强')),
+      h('p', {}, `真人匹配总积分：${ent.total}`),
+
+      h('h3', {}, '昵称(可以和别人重名)'),
+      h('div.form-row', {}, name, this.#button('保存昵称', () => {
+        if (!name.value.trim()) return this.actions.toast('昵称不能为空');
+        this.actions.rename(name.value.trim());
+        this.actions.toast('昵称已保存');
+      })),
+
+      h('h3', {}, ent.hasPassword ? '修改密码' : '设置密码'),
+      known && h('p.note', {}, '本机已记住当前密码。'),
+      h('div.form-row', {}, pass, this.#button('保存密码', () => this.#run(() => setPassword(pass.value), '密码已保存'))),
+
+      h('h3', {}, '用已有账号登录'),
+      uid, key,
+      h('div.form-row', {}, this.#button('登录', () => this.#run(() => login(uid.value, key.value), '欢迎回来'))),
+      h('p.note', {}, ent.hasPassword ? '切换后，当前账号请用它自己的 UID 和密码登回。' : '本机这个还没设密码的账号，券、皮肤和积分会并入登录的账号。'),
+
       h('div.form-row', {},
-        this.#button('刷新邀请人数', () => this.#run(refreshSession, '已刷新')),
-        this.#button('退出登录', () => this.#run(logout, '已退出，本机回到游客')))
+        this.#button('🎀 好友邀请', () => this.open('invite'), 'hot'),
+        ent.hasPassword && this.#button('退出登录', () => this.#run(logout, '已退出，本机换了一个新账号')))
     ]];
   }
 
-  async #copy(text) {
+  // 网址 + UID + 密码。复制必须在点击的同一瞬间发起(iOS 限制)，所以新密码先在本地生成
+  #copyCredential() {
+    const known = knownPassword();
+    if (!known && state.ent.hasPassword) return this.actions.toast('本机没有记住密码，请先在下面设一个新密码');
+    const password = known || suggestPassword();
+    const text = [
+      `${t('游戏网址')}: ${location.origin}`,
+      `${t('专属 UID')}: ${state.ent.uid}`,
+      `${t('账号密码')}: ${password}`
+    ].join('\n');
+    const copied = this.#copy(text, '账号凭证已复制，请妥善保存');
+    if (!known) this.#run(async () => { await setPassword(password); await copied; });
+  }
+
+  async #copy(text, done = '已复制') {
     try {
       await navigator.clipboard.writeText(text);
-      this.actions.toast('链接已复制');
+      this.actions.toast(done);
     } catch {
-      prompt('长按复制链接', text);
+      prompt('长按复制', text);
     }
   }
 
   view_diy() {
-    const input = h('input', { placeholder: '输入 DIY 专属卡密', maxLength: 20, autocomplete: 'off' });
+    const region = detectRegion(net.country);
     return ['🎨 解锁 DIY 出战', [
       h('p', {}, '捏鸭子和拍照预览人人免费。要让专属鸭下水比赛，满足任一条件即可：'),
-      h('div.task', {}, h('div', {}, h('b', {}, `邀请 ${INVITE.diy} 位好友注册`), h('small', {}, `当前 ${state.ent.invites}/${INVITE.diy}`)), this.#button('去邀请', () => this.open('account'), 'hot')),
-      h('div.form-row', {}, input, this.#button('兑换', () => this.#run(() => redeem(input.value)), 'hot'))
+      this.#redeemRow('粘贴 DIY 解锁兑换码'),
+      h('div.task', {}, h('div', {}, h('b', {}, `邀请 ${INVITE.diy} 位好友`), h('small', {}, `当前 ${state.ent.invites}/${INVITE.diy}`)), this.#button('去邀请', () => this.open('invite'), 'hot')),
+      h('div.packs', {}, PRODUCTS.filter((p) => p.id === 'diy').map((p) => this.#product(p, region)))
     ]];
   }
+
+  /* ---------------------------------------------------------------- 排行榜 */
+
+  async #loadBoard() {
+    this.board = null;
+    this.render();
+    try {
+      this.board = await api('leaderboard');
+    } catch (error) {
+      this.board = { error: error.message };
+    }
+    if (this.view === 'leaderboard') this.render();
+  }
+
+  view_leaderboard() {
+    const tabs = this.#seg([['day', '每日积分榜'], ['total', '总积分榜']], this.boardTab, (key) => {
+      this.boardTab = key;
+      this.render();
+    });
+    const data = this.board;
+    const rows = data?.[this.boardTab];
+    const first = dailyReward(1);
+    const rules = this.boardTab === 'day'
+      ? [
+        h('p.note', {}, `每天 0 点(北京时间)重置，次日自动发奖：第 1 名 限定皮肤自选券 +${first.vouchers}、烈焰王者皇冠与赤金流光(${TEMP_HOURS} 小时)`),
+        h('p.note', {}, `第 2~10 名 潮流焕新券 +${dailyReward(2).refresh}、白银战翼(${TEMP_HOURS} 小时)；第 11~100 名 潮流焕新券 +${dailyReward(11).refresh}`)
+      ]
+      : [
+        h('p.note', {}, `实时前 ${HALL} 名挂「殿堂十强」金色徽章。累计总积分永久解锁：`),
+        h('div.milestones', {}, MILESTONES.map((m) => h(`div.task${owns(m.ref) ? '.done' : ''}`, {}, swatchOf(m.ref), h('div', {}, h('b', {}, labelOf(m.ref)), h('small', {}, `${m.points} 分`)), h('span', {}, owns(m.ref) ? '✅' : '🔒'))))
+      ];
+    let list;
+    if (!data) list = h('p.note', {}, '加载中…');
+    else if (data.error) list = h('p.note.warn', {}, data.error);
+    else if (!rows.length) list = h('p.note', {}, '榜上还没有人，去打一局真人匹配吧。');
+    else {
+      list = h('ol.board', {}, rows.map((row, i) => h(`li${row.me ? '.me' : ''}`, {},
+        h('b', {}, String(i + 1)), skinDot(row.skin), h('span', {}, row.name), row.hall && h('em.hall', {}, '殿堂十强'), h('strong', {}, String(row.points)))));
+    }
+    return ['🏆 积分排行榜(前 100)', [
+      tabs,
+      data?.mine && h('p.tickets', {}, `我的积分：今日 ${data.mine.day} · 累计 ${data.mine.total}`),
+      rules,
+      list
+    ]];
+  }
+
+  /* ---------------------------------------------------------------- 玩法说明 */
 
   view_help() {
-    const item = (title, text) => h('div.help', {}, h('b', {}, title), h('p', {}, text));
+    const item = (title, ...text) => h('div.help', {}, h('b', {}, title), text.map((t) => h('p', {}, t)));
+    const [t1, t2, t3, t4] = RANKED.tiers.map(([, m]) => m);
     return ['? 玩法说明', [
-      item('操控与技能', '左右转向，长按漂移蓄力松开喷射加速；吃道具箱丢墨汁遮挡对手，躲避河道触手陷阱。'),
-      item('每日全球大漂流', '穿戴已解锁皮肤，全服不限人数真人同场竞速（无 AI 人机），完赛即领新配色，第 1 名赢限定自选券与冠军皇冠。'),
-      item('好友私密房', '创建房间生成 6 位房间码，邀请好友自定义距离开黑。'),
-      item('纯自然观赛', '零操作纯物理随机赛跑，支持自定义人数（2~500只）、米数与批量导入名单，适合群抽奖与整活。'),
-      h('p.note', {}, '键盘：A/D 变道 · Shift+A/D 漂移 · 空格冲刺 · Q 震波 · E 道具')
+      item('双端操控',
+        '电脑：A/D 转向 · Shift+A/D 漂移蓄力 · 空格冲刺 · Q 震波 · E 道具。',
+        '手机：按住左/右半屏转向，或点左上角「体感」开启陀螺仪，倾斜手机转向。',
+        '长按漂移蓄力，松开瞬间喷射加速；蓄得越久喷得越猛。'),
+      item('技能与道具',
+        `撞河道道具箱开道具：${ITEMS.ink.icon} 墨汁(遮挡对手视野约 1.8 秒) · 🌀 震波(弹开周围鸭子) · ${ITEMS.shield.icon} 护盾(几秒内免疫道具、撞击和触手) · ⚡️ 涡轮加速。`,
+        '百鸭大乱斗的技能冷却快一倍以上，道具箱更密、碰撞更激烈。'),
+      item('真人匹配(手操排位)',
+        `经典竞速 / 百鸭大乱斗分池匹配，固定 ${NET.matchDistance} 米，全员真人。`,
+        `有效独立玩家不足 ${RANKED.min} 人是热身友谊局，全员 0 分(同一网络或设备只算 1 人)。`,
+        `人数系数：10~29 人 ×${t1}、30~59 人 ×${t2}、60~99 人 ×${t3}、100 人以上 ×${t4}。`,
+        `仅完赛且没挂机的前 30% 得分：第 1 名 ${RANKED.first}、前 5% ${RANKED.places[0][1]}、前 15% ${RANKED.places[1][1]}、前 30% ${RANKED.places[2][1]}(再乘系数)，其余 0 分。`),
+      item('每日全球大漂流(零操作)',
+        `固定 ${NET.driftDistance} 米。小鸭穿着各自的皮肤顺水漂流，道具与冲刺冷却好立即自动释放；可随时切换镜头看自己或任意选手。`,
+        '看完全场并完赛：随机解锁 1 个基础配色(已集齐则潮流焕新券 +1)。',
+        `前 10%：另得潮流焕新券 +${DRIFT_REWARD.topRefresh} 和 1 款基础配饰。第 1 名：全球锦鲤皇冠 + 潮流焕新券 +${DRIFT_REWARD.championRefresh}，并在大厅展示。`,
+        '以上三档奖励每人每天各一次。大漂流不计日常任务与成就。'),
+      item('单机练习', '和 AI 鸭练手，经典竞速或大乱斗任选，人数与距离可自定义。超过 1 万米自动变为超长自然漂流。'),
+      item('好友私密房', '创建房间生成 6 位房间码，自定义人数与距离，房主发车。不计积分。'),
+      item('纯自然观赛', '零操作纯物理随机赛跑，支持自定义人数(2~500 只)、距离与批量导入名单，适合群抽奖。'),
+      item('换装 / DIY 工坊', '换配色、整套皮肤、配饰与拖尾，或自己捏一只专属鸭。')
     ]];
   }
 
-  /* ---------------------------------------------------------------- 纯自然观赛配置 */
+  /* ---------------------------------------------------------------- 开局配置 */
+
+  view_match() {
+    const card = (mode, icon, text) => h('button.mode-card', { onclick: () => (this.close(), this.actions.startMatch(mode)) }, h('b', {}, `${icon} ${MODE_NAMES[mode]}`), h('small', {}, text));
+    return ['⚔️ 真人匹配', [
+      h('p.note', {}, `全员真人手操 · 固定 ${NET.matchDistance} 米 · 满 ${RANKED.min} 位有效玩家计排位积分`),
+      card('classic', '🏁', '拼走线和漂移，道具适中'),
+      card('brawl', '💥', '道具箱更密、冷却更快、互相弹开'),
+      this.#button('🏆 查看排行榜', () => this.open('leaderboard'))
+    ]];
+  }
+
+  view_practice() {
+    const config = this.practice;
+    const count = this.#number(config, 'count', 2, DUCK_MAX, [20, 50, 100], ' 只');
+    const distance = this.#number(config, 'distance', 500, 100000, [1000, 3000, 5000], 'm');
+    return ['🏁 单机练习', [
+      this.#seg([['classic', '🏁 经典竞速'], ['brawl', '💥 百鸭大乱斗']], config.mode, (mode) => {
+        config.mode = mode;
+        this.render();
+      }),
+      h('h3', {}, '鸭子数量(2~500)'), count.nodes,
+      h('h3', {}, '赛道距离(500~100000 米)'), distance.nodes,
+      h('p.note', {}, '超过 10000 米为超长自然漂流：全员自动，可导播、快进。'),
+      this.#button('开始练习', () => {
+        this.close();
+        this.actions.startPractice({ mode: config.mode, count: clampInt(config.count, 2, DUCK_MAX, 20), distance: clampInt(config.distance, 500, 100000, 3000) });
+      }, 'hot')
+    ]];
+  }
 
   view_nature() {
     const config = this.nature;
-    const number = (key, min, max) => h('input', {
-      type: 'number', min, max, value: config[key], inputMode: 'numeric',
-      oninput: (e) => (config[key] = Number(e.target.value)),
-      onchange: (e) => (e.target.value = config[key] = Math.min(max, Math.max(min, Math.round(config[key]) || min)))
-    });
-    const count = number('count', 2, DUCK_MAX);
-    const distance = number('distance', 500, 10000);
-    const presets = (input, key, values, unit) => h('div.seg', {}, values.map((v) =>
-      h('button', { onclick: () => (input.value = config[key] = v) }, `${v}${unit}`)));
+    const count = this.#number(config, 'count', 2, DUCK_MAX, [50, 150, 300, 500], ' 只');
+    const distance = this.#number(config, 'distance', 500, 10000, [1000, 3000, 6000], 'm');
     const hint = h('p.note', {});
     const names = h('textarea', { rows: 4, value: config.names, placeholder: '一行一个名字(或用逗号分隔)，人数自动同步', spellcheck: false });
     const sync = () => {
       config.names = names.value;
       const list = parseNames(names.value);
-      if (list.length >= 2) count.value = config.count = list.length;
+      if (list.length >= 2) count.input.value = config.count = list.length;
       hint.textContent = !list.length ? '' : list.length < 2 ? '至少 2 个名字' : `已识别 ${list.length} 个名字，人数已同步；名字随机分给鸭子`;
     };
     names.addEventListener('input', sync);
     sync();
     return ['👀 纯自然观赛', [
       h('p.note', {}, '零操作、全员同一套随机规则，结果只看运气。'),
-      h('h3', {}, '人数(2~500)'), presets(count, 'count', [50, 150, 300, 500], ' 只'), count,
-      h('h3', {}, '距离(500~10000 米)'), presets(distance, 'distance', [1000, 3000, 6000], 'm'), distance,
+      h('h3', {}, '人数(2~500)'), count.nodes,
+      h('h3', {}, '距离(500~10000 米)'), distance.nodes,
       h('h3', {}, '批量导入名单(可选)'), names, hint,
       this.#button('开始观赛', () => {
         const list = parseNames(config.names);
-        const n = list.length >= 2 ? list.length : Math.min(DUCK_MAX, Math.max(2, Math.round(config.count) || 2));
+        const n = list.length >= 2 ? list.length : clampInt(config.count, 2, DUCK_MAX, 2);
         this.close();
-        this.actions.startNature({ count: n, distance: Math.min(10000, Math.max(500, Math.round(config.distance) || 3000)), names: list.length >= 2 ? list : [] });
+        this.actions.startNature({ count: n, distance: clampInt(config.distance, 500, 10000, 3000), names: list.length >= 2 ? list : [] });
       }, 'hot')
     ]];
   }
 
-  /* ---------------------------------------------------------------- 好友房入口 */
-
   view_private() {
-    const distance = h('select', {}, [1000, 2000, 3000, 4800, 6000].map((v) => h('option', { value: v, selected: v === 3000 }, `${v} 米`)));
-    const max = h('select', {}, [4, 8, 20, 50, 100].map((v) => h('option', { value: v, selected: v === 8 }, `${v} 人`)));
+    const config = this.room_;
+    const distance = this.#number(config, 'distance', 500, 10000, [1000, 3000, 4800], 'm');
+    const max = this.#number(config, 'max', 2, 100, [4, 8, 20, 50], ' 人');
     const code = h('input', { placeholder: '6 位房间码', maxLength: 6, inputMode: 'numeric', autocomplete: 'off' });
     return ['👫 好友私密房', [
-      h('h3', {}, '创建房间'),
-      h('div.form-row', {}, distance, max, this.#button('创建', () => this.actions.createRoom({ distance: Number(distance.value), max: Number(max.value) }), 'hot')),
+      h('h3', {}, '距离(500~10000 米)'), distance.nodes,
+      h('h3', {}, '人数上限(2~100)'), max.nodes,
+      this.#button('创建房间', () => this.actions.createRoom({ distance: clampInt(config.distance, 500, 10000, 3000), max: clampInt(config.max, 2, 100, 8) }), 'hot'),
       h('h3', {}, '加入房间'),
       h('div.form-row', {}, code, this.#button('加入', () => this.actions.joinRoom(code.value.trim()), 'hot'))
     ]];
@@ -357,30 +544,29 @@ export class Meta {
   /* ---------------------------------------------------------------- 热身水域面板 */
 
   // data: 服务器的 lobby 消息；handlers: { leave, ready(v), config({distance,max}), start }
-  room({ kind, code, pid, data, handlers }) {
+  room({ mode, code, pid, data, handlers }) {
     const panel = $('room-panel');
     panel.hidden = false;
-    const link = `${location.origin}${location.pathname}?${kind === 'private' ? `room=${code}` : 'join=global'}`;
+    const isPrivate = mode === 'private';
+    const title = isPrivate ? `👫 私密房 ${code}` : mode === 'drift' ? '🌍 每日全球大漂流' : `⚔️ 真人匹配 · ${MODE_NAMES[mode]}`;
+    const link = `${location.origin}${location.pathname}?${isPrivate ? `room=${code}` : `join=${mode}`}`;
     const copy = this.#button('📋 复制链接摇人', () => this.#copy(link), 'hot');
     const leave = this.#button('离开', handlers.leave);
     // 线上连接要一两秒：首个房间状态到达前只显示连接中
     if (!data) {
-      panel.replaceChildren(
-        h('h2', {}, kind === 'private' ? `👫 私密房 ${code}` : '🌍 每日全球大漂流'),
-        h('p', {}, '正在进入房间…'),
-        h('div.form-row', {}, leave)
-      );
+      panel.replaceChildren(h('h2', {}, title), h('p', {}, '正在进入房间…'), h('div.form-row', {}, leave));
       return;
     }
-    const n = data.n;
 
-    if (kind === 'global') {
+    if (!isPrivate) {
       const left = data.left;
       panel.replaceChildren(
-        h('h2', {}, '🌍 热身水域 · 每日全球大漂流'),
-        h('strong', {}, `已集结 ${n} 人`),
+        h('h2', {}, title),
+        h('strong', {}, `已集结 ${data.n} 人`),
         h('p.count', {}, left === null || left === undefined ? '等待玩家加入…' : `${Math.ceil(left / 1000)} 秒后发车`),
-        h('p.note', {}, `${data.distance} 米 · 全员真人，无人机`),
+        h('p.note', {}, mode === 'drift'
+          ? `${data.distance} 米 · 零操作自然漂流，技能自动释放`
+          : `${data.distance} 米 · 手操排位 · 满 ${RANKED.min} 位独立玩家计分`),
         h('div.form-row', {}, copy, leave)
       );
       return;
@@ -389,18 +575,18 @@ export class Meta {
     const players = data.players ?? [];
     const me = players.find((p) => p.pid === pid);
     const host = Boolean(me?.host);
-    const pick = (values, value, suffix, key) => {
-      const select = h('select', { disabled: !host }, [...new Set([...values, value])].sort((a, b) => a - b).map((v) => h('option', { value: v, selected: v === value }, `${v}${suffix}`)));
-      select.addEventListener('change', () => handlers.config({ distance: data.distance, max: data.max, [key]: Number(select.value) }));
-      return select;
+    // 房主正在输入时不重绘
+    if (panel.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return;
+    const field = (key, min, max, unit) => {
+      const input = h('input', { type: 'number', min, max, value: data[key], disabled: !host, inputMode: 'numeric' });
+      input.addEventListener('change', () => handlers.config({ distance: data.distance, max: data.max, [key]: clampInt(input.value, min, max, data[key]) }));
+      return h('label', {}, input, unit);
     };
-    // 房主正开着下拉框时不重绘，避免选项被关掉
-    if (panel.contains(document.activeElement) && document.activeElement.tagName === 'SELECT') return;
     panel.replaceChildren(
-      h('h2', {}, `👫 私密房 ${code}`),
-      h('p', {}, `${n}/${data.max} 人`),
-      h('div.form-row', {}, pick([1000, 2000, 3000, 4800, 6000], data.distance, ' 米', 'distance'), pick([4, 8, 20, 50, 100], data.max, ' 人', 'max')),
-      h('ul.players', {}, players.slice(0, 30).map((p) => h('li', {}, swatchOf(`skin:${SKINS[p.skin] ? p.skin : 'classic'}`), h('span', {}, p.name), h('small', {}, p.host ? '房主' : p.ready ? '✅ 已准备' : '准备中')))),
+      h('h2', {}, title),
+      h('p', {}, `${data.n}/${data.max} 人`),
+      h('div.form-row.room-config', {}, field('distance', 500, 10000, '米'), field('max', 2, 100, '人')),
+      h('ul.players', {}, players.slice(0, 30).map((p) => h('li', {}, skinDot(p.skin), h('span', {}, p.name), h('small', {}, p.host ? '房主' : p.ready ? '✅ 已准备' : '准备中')))),
       h('div.form-row', {},
         host
           ? this.#button('开始比赛', handlers.start, 'hot')

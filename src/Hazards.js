@@ -105,7 +105,7 @@ export class Hazards {
     const R = MONSTER.radiusS + slack;
     const found = [];
     for (const duck of this.race.ducks) {
-      if (duck.finishRank || duck.captive || duck.giant > 0 || duck.stunt > 0) continue;
+      if (duck.finishRank || duck.captive || duck.giant > 0 || duck.shield > 0 || duck.stunt > 0) continue;
       if (Math.abs(duck.s - monster.s) > R + 1) continue;
       if (Math.hypot(duck.s - monster.s, duck.l - monster.l) < R + RACE.duckRadius * 0.5) found.push(duck);
     }

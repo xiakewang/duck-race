@@ -1,17 +1,17 @@
-// 河道视觉：起伏水面(与 Track.getWaveHeight 同一波形)、鸭子尾流、两岸、护栏、浮标、拱门、机关水纹
+// 河道视觉：起伏水面(与 Track.getWaveHeight 同一波形)、鸭子尾流、浮标、拱门、机关水纹；两岸与天空见 Waterpark.js
+import { t } from './i18n/locales.ts';
 import { gfx } from './gfx.js';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RACE, SIGN, RAMP } from './config.js';
 import { WAVE_GLSL, getWaveHeight } from './Track.js';
-import { grassTexture } from './Textures.js';
+import { Waterpark, archGeometry, disposeTree } from './Waterpark.js';
 
 const CHUNK = 60; // 沿河分块长度：只常驻镜头前后窗口内的分段
-const BEHIND = 130; // 镜头身后保留的距离
-const AHEAD = 300; // 镜头前方预生成的距离
+const BEHIND = 110; // 镜头身后保留的距离
+const AHEAD = 240; // 镜头前方预生成的距离(略大于相机远裁剪面)
 const BUOY_GAP = 14;
 const FLOW = 13;  // 水纹顺流速度(米/秒)，与鸭速同比例下调
-const BANK_Y = 1.2; // 岸边高度，要高过涌浪
 
 const NOISE_GLSL = /* glsl */ `
   float hash(vec2 p) { p = fract(p * vec2(0.3183099, 0.3678794)); p += dot(p, p.yx + 19.19); return fract(p.x * p.y * 95.4337); }
@@ -21,28 +21,6 @@ const NOISE_GLSL = /* glsl */ `
     return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + 1.0), f.x), f.y);
   }
 `;
-
-function woodTexture() {
-  const c = document.createElement('canvas');
-  c.width = c.height = 128;
-  const g = c.getContext('2d');
-  g.fillStyle = '#b7773f';
-  g.fillRect(0, 0, 128, 128);
-  for (let i = 0; i < 70; i++) {
-    g.strokeStyle = Math.random() < 0.5 ? 'rgba(90,48,20,0.35)' : 'rgba(255,214,160,0.22)';
-    g.lineWidth = 1 + Math.random() * 2;
-    const y = Math.random() * 128;
-    g.beginPath();
-    g.moveTo(0, y);
-    g.bezierCurveTo(40, y + Math.random() * 8 - 4, 90, y + Math.random() * 8 - 4, 128, y);
-    g.stroke();
-  }
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = gfx.aniso;
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  return tex;
-}
 
 // 招牌贴图：默认画文字；配置了 imageUrl 则加载图片覆盖(加载失败保留文字)
 export function createSignTexture({ text, imageUrl, background, color }) {
@@ -63,7 +41,7 @@ export function createSignTexture({ text, imageUrl, background, color }) {
     g.font = `900 ${size}px "Arial Rounded MT Bold", "PingFang SC", "Microsoft YaHei", sans-serif`;
     size -= 6;
   } while (g.measureText(text).width > c.width - 110 && size > 30);
-  g.fillText(text, c.width / 2, c.height / 2 + 6);
+  g.fillText(t(text), c.width / 2, c.height / 2 + 6);
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -88,7 +66,6 @@ export class River {
     this.time = { value: 0 };
     this.scroll = { value: 0 }; // 水纹流动相位(开闸泄洪时跑得更快)
     this.arches = []; // 供相机穿门时压低机位(切换赛程时原地更新，相机持有同一个数组)
-    this.wood = new THREE.MeshStandardMaterial({ map: woodTexture(), roughness: 0.75 });
     this.group = null;
     this.groundPos = new THREE.Vector3();
     this.rebuild();
@@ -99,10 +76,7 @@ export class River {
   rebuild() {
     if (this.group) {
       this.scene.remove(this.group);
-      this.group.traverse((o) => {
-        o.geometry?.dispose();
-        if (o.material && o.material !== this.wood) o.material.dispose?.();
-      });
+      disposeTree(this.group); // 几何体、材质、贴图全部释放，反复重建不涨显存
     }
     this.group = new THREE.Group();
     this.scene.add(this.group);
@@ -113,20 +87,18 @@ export class River {
     this.chunksBuilt = 0;
 
     this.#prepareWater();
-    this.#prepareBanks();
-    this.#prepareRails();
-    this.#prepareScenery();
+    this.park = new Waterpark(this.group, this.track, CHUNK, (x, z, s) => this.#distanceToRiver(x, z, s));
     this.#prepareRamps();
     this.#buildBuoys();
 
     const { startS, finishS } = RACE;
-    this.#buildGantry(startS + 3, SIGN);
+    this.#buildGantry(startS + 3, SIGN, true);
     const span = finishS - startS;
     [['1 / 4', '#2fbf8f', 0.25], ['半 程', '#4a8dff', 0.5]].forEach(([text, background, k]) =>
       this.#buildGantry(startS + span * k, { text, background, color: '#ffffff' })
     );
     this.#buildGantry(finishS - RACE.sprintBanner, { text: '最后 300 米', background: '#ff8a2e', color: '#ffffff' });
-    this.#buildGantry(finishS, { text: 'FINISH', background: '#243b73', color: '#ffe14d' });
+    this.#buildGantry(finishS, { text: 'FINISH', background: '#243b73', color: '#ffe14d' }, true);
     this.#buildLine(startS + 1);
     this.#buildLine(finishS);
     this.#buildZoneMaterials();
@@ -151,6 +123,7 @@ export class River {
     for (const [i, chunk] of this.chunks) {
       if (i < lo - 1 || i > hi + 1) this.#freeChunk(i, chunk);
     }
+    this.park.flush(this.chunks);
   }
 
   #buildChunk(index) {
@@ -158,15 +131,14 @@ export class River {
     const s1 = Math.min(this.track.length, s0 + CHUNK);
     const group = new THREE.Group();
     this.#chunkWater(s0, s1, group);
-    this.#chunkBanks(s0, s1, group);
-    this.#chunkRails(s0, group);
-    this.#chunkScenery(s0, group);
+    group.add(this.park.land(s0, s1));
     const zones = new THREE.Group();
     group.add(zones);
-    const chunk = { group, zones, patrols: [] };
+    const chunk = { group, zones, patrols: [], props: this.park.plan(index) };
     this.#fillZones(chunk, s0, s1);
     this.group.add(group);
     this.chunks.set(index, chunk);
+    this.park.dirty = true;
     this.chunksBuilt++;
   }
 
@@ -181,6 +153,7 @@ export class River {
       if (at >= 0) this.patrols.splice(at, 1);
     }
     this.chunks.delete(index);
+    this.park.dirty = true;
   }
 
   // 沿河铺一条带状网格
@@ -291,9 +264,9 @@ export class River {
         vec3 view = normalize(cameraPosition - vWorld);
         float fresnel = pow(1.0 - max(dot(n, view), 0.0), 3.0);
         float edge = abs(l) / (${RACE.halfWidth.toFixed(2)} * ${this.#widthGLSL()});
-        vec3 color = mix(vec3(0.015, 0.36, 0.62), vec3(0.09, 0.62, 0.70), smoothstep(0.25, 1.0, edge));
+        vec3 color = mix(vec3(0.02, 0.44, 0.72), vec3(0.2, 0.74, 0.76), smoothstep(0.25, 1.0, edge)); // 泳池蓝 → 岸边浅青
         color += vec3(0.05, 0.20, 0.20) * clamp(h * 2.2, -0.35, 1.0); // 浪峰透亮、浪谷深
-        color = mix(color, vec3(0.5, 0.8, 0.98), fresnel * 0.58);
+        color = mix(color, vec3(0.66, 0.86, 0.98), fresnel * 0.6);
         color += vec3(0.08, 0.16, 0.2) * smoothstep(0.55, 0.9, r1);
 
         // 白色流线：沿流向拉得很长、快速后掠
@@ -342,12 +315,13 @@ export class River {
       void main() {
         float s = vRiver.x, l = vRiver.y, t = uTime;
         float d = abs(l) - ${RACE.halfWidth.toFixed(2)} * ${this.#widthGLSL()}; // 离水线的米数(>0 在岸侧)
-        float lap = 0.28 * sin(t * 1.7 + s * 0.55) + (noise(vec2(s * 0.8 - t * 0.9, 3.0)) - 0.5) * 0.4;
-        float front = 1.0 - smoothstep(0.0, 0.16, abs(d - 0.05 - lap * 0.5)); // 一道来回拍岸的浪线
-        float body = smoothstep(-0.7, 0.15, d) * (1.0 - smoothstep(0.3, 0.46, d));
-        float bubbles = smoothstep(0.38, 0.72, noise(vec2(s * 3.2 - t * 1.6, l * 7.0)));
-        float a = clamp(body * (0.35 + 0.55 * bubbles) + front * 0.55, 0.0, 1.0) * 0.9;
-        gl_FragColor = vec4(vec3(0.96, 1.0, 1.0), a);
+        float lap = 0.2 * sin(t * 1.5 + s * 0.6) + (noise(vec2(s * 0.7 - t * 0.7, 3.0)) - 0.5) * 0.35;
+        float body = smoothstep(-0.6 + lap, 0.2, d); // 贴着石沿的一圈白沫
+        float bubbles = smoothstep(0.3, 0.75, noise(vec2(s * 2.6 - t * 1.2, l * 6.0)));
+        float ring = fract(d * 1.25 - t * 0.55 + noise(vec2(s * 0.35, 7.0)) * 0.7); // 向河心荡开的波纹
+        float ripple = smoothstep(0.0, 0.14, ring) * (1.0 - smoothstep(0.14, 0.34, ring)) * smoothstep(-1.5, -0.35, d);
+        float a = clamp(body * (0.6 + 0.35 * bubbles) + ripple * 0.5, 0.0, 1.0) * 0.92;
+        gl_FragColor = vec4(vec3(0.98, 1.0, 1.0), a);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
         #include <fog_fragment>
@@ -358,14 +332,16 @@ export class River {
   #chunkWater(s0, s1, group) {
     const half = (s) => this.track.halfAt(s) + 0.45;
     group.add(new THREE.Mesh(this.#ribbon(s0, s1, (s) => -half(s), half, gfx.mobile ? 14 : 20, 0), this.waterMat));
-    // 栅栏下方的岸边白沫：贴水面的半透明条带，随时间涌动
-    for (const side of [-1, 1]) {
-      const a = (s) => side * (this.track.halfAt(s) - 0.7);
+    // 两岸水沫带合成一次绘制
+    const strips = [-1, 1].map((side) => {
+      const a = (s) => side * (this.track.halfAt(s) - 1.5);
       const b = (s) => side * (this.track.halfAt(s) + 0.45);
-      const strip = new THREE.Mesh(this.#ribbon(s0, s1, side < 0 ? b : a, side < 0 ? a : b, 4, 0), this.foamMat);
-      strip.renderOrder = 2;
-      group.add(strip);
-    }
+      return this.#ribbon(s0, s1, side < 0 ? b : a, side < 0 ? a : b, 5, 0);
+    });
+    const foam = new THREE.Mesh(mergeGeometries(strips), this.foamMat);
+    for (const strip of strips) strip.dispose();
+    foam.renderOrder = 2;
+    group.add(foam);
   }
 
   // 到中心线的最近距离：只扫描 s 附近 ±240 米的采样点(河道不会和自己的远处相邻——超长赛程的相邻直道相隔 400 m 以上)
@@ -382,150 +358,10 @@ export class River {
     return Math.sqrt(best);
   }
 
-  #landHeight(distance) {
-    return BANK_Y + Math.max(0, distance - this.track.halfWidth - 8) * 0.12;
-  }
-
   // 冲刺段收窄的 GLSL 因子(与 Track.halfAt 同一条曲线)
   #widthGLSL() {
     const { narrowFrom: a, narrowTo: b } = this.track;
     return `(1.0 - ${(1 - RACE.sprintNarrow).toFixed(3)} * smoothstep(${a.toFixed(2)}, ${b.toFixed(2)}, s))`;
-  }
-
-  #prepareBanks() {
-    this.grassMap = grassTexture();
-    this.bankMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: this.grassMap, roughness: 0.95, side: THREE.DoubleSide });
-    const groundMap = this.grassMap.clone();
-    groundMap.repeat.set(150, 150);
-    groundMap.needsUpdate = true;
-    this.groundMat = new THREE.MeshStandardMaterial({ color: '#6cbf4b', map: groundMap, roughness: 1 });
-    // 跟随镜头的大地面：不再按整条河的包围盒铺一整张
-    this.ground = new THREE.Mesh(new THREE.PlaneGeometry(900, 900), this.groundMat);
-    this.ground.rotation.x = -Math.PI / 2;
-    this.ground.frustumCulled = false;
-    this.group.add(this.ground);
-  }
-
-  #chunkBanks(s0, s1, group) {
-    const w = this.track.halfWidth;
-    const innerAt = (s) => this.track.halfAt(s) + 0.38;
-    const sand = new THREE.Color('#e8cd8f');
-    const grass = new THREE.Color('#6cbf4b');
-    const grassDark = new THREE.Color('#4a9e3f');
-    const tint = (k, s) => (k < 0.07 ? sand : Math.sin(s * 0.21 + k * 9) > 0.35 ? grassDark : grass);
-    const width = 20;
-    for (const side of [-1, 1]) {
-      const geo = this.#ribbon(
-        s0, s1,
-        side < 0 ? (s) => -innerAt(s) - width : innerAt,
-        side < 0 ? (s) => -innerAt(s) : (s) => innerAt(s) + width,
-        16, 0,
-        (k, s) => tint(side < 0 ? 1 - k : k, s)
-      );
-      const position = geo.attributes.position;
-      const river = geo.attributes.aRiver;
-      for (let i = 0; i < position.count; i++) {
-        const offset = Math.abs(river.getY(i));
-        const inner = innerAt(river.getX(i));
-        const lip = offset < inner + 0.1;
-        const d = this.#distanceToRiver(position.getX(i), position.getZ(i), river.getX(i));
-        // 另一段河道离得更近：按那段的距离决定，落在水里就沉下去
-        const wet = !lip && d < this.track.halfAt(river.getX(i)) + 0.2;
-        position.setY(i, lip ? -0.5 : wet ? -0.9 : this.#landHeight(Math.min(d, offset + (w - this.track.halfAt(river.getX(i))))));
-      }
-      // 草纹贴图按世界坐标平铺(1 张 = 约 6 米)，接缝处连续
-      const uv = new Float32Array(position.count * 2);
-      for (let i = 0; i < position.count; i++) {
-        uv[i * 2] = position.getX(i) / 6;
-        uv[i * 2 + 1] = position.getZ(i) / 6;
-      }
-      geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-      geo.deleteAttribute('aRiver');
-      geo.deleteAttribute('aCurve');
-      geo.computeVertexNormals();
-      geo.computeBoundingSphere();
-      group.add(new THREE.Mesh(geo, this.bankMat));
-    }
-  }
-
-  #prepareRails() {
-    const postGeo = new THREE.CylinderGeometry(0.16, 0.19, 2.0, 8);
-    postGeo.translate(0, 0.7, 0);
-    const capGeo = new THREE.SphereGeometry(0.17, 8, 5, 0, Math.PI * 2, 0, Math.PI / 2);
-    capGeo.translate(0, 1.7, 0);
-    this.postGeo = mergeGeometries([postGeo, capGeo]);
-    this.beamGeo = new THREE.BoxGeometry(0.13, 0.15, 1);
-  }
-
-  #chunkRails(s0, group) {
-    const spacing = 2.4;
-    const dummy = new THREE.Object3D();
-    const a = new THREE.Vector3();
-    const b = new THREE.Vector3();
-    const perChunk = Math.round(CHUNK / spacing);
-    const posts = new THREE.InstancedMesh(this.postGeo, this.wood, perChunk * 2);
-    const beams = new THREE.InstancedMesh(this.beamGeo, this.wood, perChunk * 4);
-    let p = 0;
-    let q = 0;
-    for (const side of [-1, 1]) {
-      for (let i = 0; i < perChunk; i++) {
-        const s = s0 + i * spacing;
-        const l = side * (this.track.halfAt(s) + 0.3);
-        this.track.toWorld(s, l, dummy.position);
-        dummy.rotation.set(0, 0, 0);
-        dummy.scale.set(1, 1, 1);
-        dummy.updateMatrix();
-        posts.setMatrixAt(p++, dummy.matrix);
-        for (const y of [1.2, 1.55]) {
-          this.track.toWorld(s, l, a, y);
-          this.track.toWorld(s + spacing, side * (this.track.halfAt(s + spacing) + 0.3), b, y);
-          dummy.position.addVectors(a, b).multiplyScalar(0.5);
-          dummy.scale.set(1, 1, a.distanceTo(b));
-          dummy.lookAt(b);
-          dummy.updateMatrix();
-          beams.setMatrixAt(q++, dummy.matrix);
-        }
-      }
-    }
-    posts.computeBoundingSphere();
-    beams.computeBoundingSphere();
-    group.add(posts, beams);
-  }
-
-  #prepareScenery() {
-    const crown = new THREE.IcosahedronGeometry(1, gfx.mobile ? 0 : 1);
-    crown.translate(0, 1.9, 0);
-    const trunk = new THREE.CylinderGeometry(0.17, 0.24, 1.4, 6);
-    trunk.translate(0, 0.7, 0);
-    this.crownGeo = crown;
-    this.trunkGeo = trunk;
-    this.crownMat = new THREE.MeshStandardMaterial({ roughness: 0.9, flatShading: true });
-    this.trunkMat = new THREE.MeshStandardMaterial({ color: '#8a5a34', roughness: 1 });
-    this.palette = ['#2f9e52', '#57b84a', '#8ccf4d', '#ff9ec0', '#ffc94d'].map((c) => new THREE.Color(c));
-  }
-
-  #chunkScenery(start, group) {
-    const dummy = new THREE.Object3D();
-    const perChunk = gfx.mobile ? 14 : 22;
-    const { palette } = this;
-    const crowns = new THREE.InstancedMesh(this.crownGeo, this.crownMat, perChunk);
-    const trunks = new THREE.InstancedMesh(this.trunkGeo, this.trunkMat, perChunk);
-    for (let i = 0; i < perChunk; i++) {
-      const side = i % 2 ? 1 : -1;
-      const dist = 2.5 + Math.random() * 11;
-      this.track.toWorld(start + Math.random() * CHUNK, side * (this.track.halfWidth + dist), dummy.position);
-      const d = this.#distanceToRiver(dummy.position.x, dummy.position.z, start + CHUNK / 2);
-      dummy.position.y = this.#landHeight(Math.min(d, this.track.halfWidth + dist)) - 0.15;
-      dummy.scale.setScalar(d < this.track.halfWidth + 2 ? 0 : 0.65 + Math.random() * 0.75);
-      dummy.rotation.set(0, Math.random() * 6.28, 0);
-      dummy.updateMatrix();
-      crowns.setMatrixAt(i, dummy.matrix);
-      trunks.setMatrixAt(i, dummy.matrix);
-      crowns.setColorAt(i, palette[Math.random() < 0.82 ? Math.floor(Math.random() * 3) : 3 + Math.floor(Math.random() * 2)]);
-    }
-    crowns.computeBoundingSphere();
-    trunks.computeBoundingSphere();
-    group.add(crowns, trunks);
   }
 
   // 两侧红白浮标，随波起伏(每帧只更新相机附近的几十个)
@@ -547,7 +383,7 @@ export class River {
         this.buoys.push({ s, position: this.track.toWorld(s, side * (this.track.halfAt(s) + 0.02)) });
       }
     }
-    this.buoyMesh = new THREE.InstancedMesh(body, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3 }), this.buoys.length);
+    this.buoyMesh = new THREE.InstancedMesh(body, new THREE.MeshPhongMaterial({ vertexColors: true, shininess: 90, specular: 0x666666 }), this.buoys.length);
     this.buoyMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.buoyMesh.frustumCulled = false;
     this.buoyMesh.count = 0;
@@ -555,28 +391,19 @@ export class River {
     this.group.add(this.buoyMesh);
   }
 
-  #buildGantry(s, sign) {
+  #buildGantry(s, sign, flags = false) {
     const group = new THREE.Group();
-    const w = this.track.halfAt(s) + 0.55;
-    const postGeo = new THREE.CylinderGeometry(0.28, 0.34, 10, 12);
-    for (const side of [-1, 1]) {
-      const post = new THREE.Mesh(postGeo, this.wood);
-      post.position.set(side * w, 4.2, 0);
-      group.add(post);
-    }
-    for (const y of [6.15, 9.05]) {
-      const beam = new THREE.Mesh(new THREE.BoxGeometry(w * 2 + 0.7, 0.28, 0.34), this.wood);
-      beam.position.y = y;
-      group.add(beam);
-    }
-    const material = new THREE.MeshBasicMaterial({ map: createSignTexture(sign), toneMapped: false });
-    const geo = new THREE.PlaneGeometry(12, 2.625);
-    for (const facing of [Math.PI, 0]) {
-      const board = new THREE.Mesh(geo, material);
-      board.position.set(0, 7.6, facing ? -0.04 : 0.04);
-      board.rotation.y = facing;
-      group.add(board);
-    }
+    const w = this.track.halfAt(s) + 1.0;
+    group.add(new THREE.Mesh(archGeometry(w, flags), new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide })));
+    // 招牌两面合成一个网格
+    const boards = [Math.PI, 0].map((facing) => {
+      const board = new THREE.PlaneGeometry(12, 2.625);
+      board.rotateY(facing);
+      board.translate(0, 7.6, facing ? -0.04 : 0.04);
+      return board;
+    });
+    group.add(new THREE.Mesh(mergeGeometries(boards), new THREE.MeshBasicMaterial({ map: createSignTexture(sign), toneMapped: false })));
+    for (const board of boards) board.dispose();
     this.track.toWorld(s, 0, group.position);
     group.rotation.y = this.track.headingAt(s);
     this.group.add(group);
@@ -707,7 +534,7 @@ export class River {
     texture.colorSpace = THREE.SRGBColorSpace;
     this.rampSlab = new THREE.BoxGeometry(RAMP.halfL * 2, 0.3, RAMP.halfS * 2);
     this.rampArrow = new THREE.PlaneGeometry(RAMP.halfL * 1.4, RAMP.halfS * 1.5);
-    this.rampWood = new THREE.MeshStandardMaterial({ color: '#d99a52', roughness: 0.7 });
+    this.rampWood = new THREE.MeshLambertMaterial({ color: '#ff9f5a' });
     this.rampDecal = new THREE.MeshBasicMaterial({ map: texture, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
   }
 
@@ -780,8 +607,7 @@ export class River {
     this.focusS = focusS;
     this.ensure(focusS, force);
     // 大地面跟着镜头走，永远铺在脚下
-    this.track.toWorld(focusS, 0, this.groundPos);
-    this.ground.position.set(this.groundPos.x, -1.6, this.groundPos.z);
+    this.park.follow(this.track.toWorld(focusS, 0, this.groundPos));
     this.#movePatrols();
     const { dummy } = this;
     let count = 0;

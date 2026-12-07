@@ -6,7 +6,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { SKINS, ACCESSORIES, FINISHES } from './config.js';
 import { MODEL_KEYS, paint, taperedTube } from './DuckModels.js';
-import { createSpecialMaterial, createSpecialParts } from './SpecialSkins.js';
+import { createSpecialMaterial, createSpecialParts, bodyAnchors } from './SpecialSkins.js';
 import { headRing } from './AnimeSkins.js';
 import { injectShader } from './Shaders.js';
 import { createBeakMaterial } from './skins/kit.js';
@@ -688,7 +688,72 @@ function globalCrownGeometry(q, anchors) {
   return merged;
 }
 
+// 烈焰王者皇冠：赤红冠体 + 冠尖窜起的火舌
+function flameCrownGeometry(q, anchors) {
+  const base = new THREE.Vector3(0.03, anchors.headTop - 0.045, anchors.headZ);
+  const crown = paint(crownGeometry(q, anchors), '#e0341c');
+  crown.translate(-base.x, -base.y, -base.z);
+  crown.scale(1.3, 1.25, 1.3);
+  const parts = [crown];
+  for (let i = 0; i < 5; i++) {
+    const a = ((i + 0.5) / 5) * Math.PI * 2;
+    for (const [color, radius, height, y] of [['#ff7a1f', 0.055, 0.22, 0.3], ['#ffd83a', 0.028, 0.13, 0.27]]) {
+      const flame = new THREE.ConeGeometry(radius, height, q.tubeRad + 3);
+      flame.translate(Math.sin(a) * (0.2 + (y < 0.3 ? 0.025 : 0)), y, Math.cos(a) * (0.2 + (y < 0.3 ? 0.025 : 0)));
+      parts.push(paint(flame, color));
+    }
+  }
+  const merged = mergeGeometries(parts.map((g) => (g.index ? g.toNonIndexed() : g)));
+  merged.translate(base.x, base.y, base.z);
+  return merged;
+}
+
+// 战神头盔：青铜盔顶 + 盔沿 + 红缨脊
+function warHelmGeometry(q, anchors) {
+  const r = anchors.headRadius * 0.86;
+  const dome = new THREE.SphereGeometry(r, q.hat, Math.ceil(q.hat / 2), 0, Math.PI * 2, 0, Math.PI * 0.42);
+  const rim = new THREE.TorusGeometry(r * Math.sin(Math.PI * 0.42), 0.028, q.tubeRad + 2, q.hat);
+  rim.rotateX(Math.PI / 2);
+  rim.translate(0, r * Math.cos(Math.PI * 0.42), 0);
+  const parts = [paint(dome, '#c9983f'), paint(rim, '#ffd76a')];
+  for (let i = 0; i < 9; i++) {
+    const a = -0.85 + (i / 8) * 2.0; // 从额前弧向脑后
+    const plume = new THREE.ConeGeometry(0.06, 0.2 - Math.abs(i - 4) * 0.012, q.tubeRad + 3);
+    plume.scale(0.5, 1, 1);
+    plume.translate(0, r + 0.07, 0);
+    plume.rotateX(-a);
+    parts.push(paint(plume, '#d6202f'));
+  }
+  const merged = mergeGeometries(parts.map((g) => (g.index ? g.toNonIndexed() : g)));
+  merged.translate(0, anchors.headTop - r + 0.035, anchors.headZ - 0.02);
+  return merged;
+}
+
+// 白银战翼：背后左右各一排层叠羽刃
+function silverWingsGeometry(q, anchors) {
+  const parts = [];
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 5; i++) {
+      const length = 0.62 - i * 0.075;
+      const feather = new THREE.ConeGeometry(0.085 - i * 0.007, length, q.tubeRad + 3);
+      feather.scale(1, 1, 0.22);
+      feather.translate(0, length / 2, 0);
+      feather.rotateZ(-side * (0.55 + i * 0.34));
+      feather.rotateY(side * 0.42);
+      feather.translate(side * 0.17, 0.66 - i * 0.012, anchors.rear.back + 0.1 - i * 0.012);
+      parts.push(paint(feather, i % 2 ? '#aebdd6' : '#eef3fc'));
+    }
+    const joint = new THREE.SphereGeometry(0.075, q.lens, q.lens - 4);
+    joint.translate(side * 0.17, 0.66, anchors.rear.back + 0.1);
+    parts.push(paint(joint, '#8fb4ff'));
+  }
+  return mergeGeometries(parts.map((g) => (g.index ? g.toNonIndexed() : g)));
+}
+
 const BUILDERS = {
+  flameCrown: flameCrownGeometry,
+  warHelm: warHelmGeometry,
+  silverWings: silverWingsGeometry,
   globalCrown: globalCrownGeometry,
   propeller: propellerGeometry,
   goggles: gogglesGeometry,
@@ -729,7 +794,7 @@ export class DuckFactory {
       // 额头一圈的表面点，护目镜沿着它绑
       const base = models[key].anchors;
       const eyeY = (base.eyes[0].point.y + base.eyes[1].point.y) / 2;
-      const anchors = { ...base, forehead: headRing(models[key].full.body, base, Math.min(base.headTop - 0.14, eyeY + 0.19)) };
+      const anchors = { ...base, rear: bodyAnchors(models[key]), forehead: headRing(models[key].full.body, base, Math.min(base.headTop - 0.14, eyeY + 0.19)) };
       this.accessories[key] = {
         hero: accessoryGeometries({ hat: 32, lens: 18, tubeSeg: 14, tubeRad: 6, ring: 48, ringTube: 12, link: 12 }, anchors),
         lite: accessoryGeometries({ hat: 12, lens: 8, tubeSeg: 5, tubeRad: 3, ring: 18, ringTube: 5, link: 6 }, anchors)
@@ -781,7 +846,8 @@ export class DuckFactory {
       );
     };
     neon.customProgramCacheKey = () => 'acc-neon';
-    const special = { crown: metal, globalCrown: metal, chain: metal, halo: glow, headphones: neon };
+    const silver = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.24, metalness: 0.9, emissive: '#1c2740' });
+    const special = { crown: metal, globalCrown: metal, warHelm: metal, flameCrown: glow, silverWings: silver, chain: metal, halo: glow, headphones: neon };
     this.accessoryMaterials = Object.fromEntries(Object.keys(ACCESSORIES).map((key) => [key, special[key] ?? plain]));
     this.bubbleMaterial = createBubbleMaterial();
     this.bubbleGeometry = createBubbles();

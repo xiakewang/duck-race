@@ -1,12 +1,26 @@
 // REST 接口与会话。后端不可达时进入离线模式：单机玩法与免费进度照常。
-import { state, setEntitlements, mergeProgress, applyRaceReward, onProfileChange, resetProfile } from '../profile.js';
+import { state, setEntitlements, mergeProgress, applyReward, onProfileChange, resetProfile, save } from '../profile.js';
+import { CODE_ALPHABET } from '../catalog.js';
+import { randomNick } from '../names.js';
 
 // 正式包默认连自定义域名；开发时走 vite 代理(本地 wrangler dev)。
 // VITE_API_URL 可覆盖，http(s):// 或 ws(s):// 均可；设为空字符串表示与页面同源。
 const configured = import.meta.env.VITE_API_URL ?? (import.meta.env.DEV ? '' : 'wss://ws.duckdrift.fun');
 const BASE = configured.replace(/^ws/, 'http').replace(/\/$/, '');
 
-export const net = { online: false, notices: [] };
+export const net = { online: false, notices: [], country: '' };
+
+// 设备标识(只用于邀请与排位的防刷)：随机生成并单独保存，退出登录不清
+export const deviceId = (() => {
+  const make = () => `${Date.now().toString(36)}-${[...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, '0')).join('')}`;
+  try {
+    let id = localStorage.getItem('duck-device');
+    if (!id) localStorage.setItem('duck-device', (id = make()));
+    return id;
+  } catch {
+    return make();
+  }
+})();
 
 export const wsUrl = (room) => `${(BASE || location.origin).replace(/^http/, 'ws')}/ws/${room}`;
 
@@ -27,18 +41,51 @@ export async function api(path, body) {
   return data;
 }
 
+// 本机记住的密码(只为「一键复制账号凭证」；服务器只存摘要)
+const CREDENTIAL = 'duck-credential';
+function remember(password) {
+  try {
+    if (password) localStorage.setItem(CREDENTIAL, JSON.stringify({ uid: state.ent.uid, password }));
+    else localStorage.removeItem(CREDENTIAL);
+  } catch {
+    // 隐私模式：本次会话内不记
+  }
+}
+export function knownPassword() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(CREDENTIAL));
+    return state.ent.hasPassword && saved?.uid === state.ent.uid ? saved.password : '';
+  } catch {
+    return '';
+  }
+}
+export const suggestPassword = () => [...crypto.getRandomValues(new Uint8Array(8))].map((b) => CODE_ALPHABET[b % CODE_ALPHABET.length]).join('').toLowerCase();
+
+// 首次访问时服务器用它当默认昵称
+function nicknameHint() {
+  try {
+    const saved = localStorage.getItem('duck-name');
+    if (saved && saved !== '我') return saved;
+  } catch {
+    // 读不到就随机
+  }
+  return randomNick();
+}
+const session = () => api('session', { device: deviceId, nickname: nicknameHint() });
+
 // 拿到服务器会话：建/续游客档案，同步权益，领取离线期间的大漂流奖励
 function adopt(result) {
   setEntitlements(result.ent, result.token);
   if (result.progress) mergeProgress(result.progress);
-  for (const reward of result.pending ?? []) net.notices.push(...applyRaceReward(reward).map((r) => r.text));
+  for (const reward of result.pending ?? []) net.notices.push(...applyReward(reward));
 }
 
 export async function connect() {
   try {
     const health = await api('health');
     if (!health.ok) return false;
-    adopt(await api('session', {}));
+    net.country = health.country ?? '';
+    adopt(await session());
     net.online = true;
   } catch {
     net.online = false;
@@ -47,22 +94,51 @@ export async function connect() {
 }
 
 export async function refreshSession() {
-  adopt(await api('session', {}));
+  adopt(await session());
 }
 
-export async function register(nickname, password) {
-  adopt(await api('register', { nickname, password, progress: state.progress }));
+export async function setPassword(password) {
+  setEntitlements((await api('password', { password })).ent);
+  remember(password);
+  await pushProgress();
 }
 
-export async function login(nickname, password) {
-  adopt(await api('login', { nickname, password }));
+export async function login(uid, password) {
+  // 从另一个正式账号切过来：先把它的进度存好、清掉本机，避免两个账号的收藏串在一起
+  const switching = state.ent.hasPassword;
+  if (switching) {
+    clearTimeout(timer);
+    await pushProgress();
+  }
+  const result = await api('login', { uid, password });
+  if (switching) resetProfile();
+  adopt(result);
+  sent = '';
+  remember(password);
 }
 
 export async function logout() {
   clearTimeout(timer);
   await pushProgress();
   resetProfile();
+  remember('');
+  sent = '';
+  try {
+    localStorage.removeItem('duck-name');
+  } catch {
+    // 无本地存储
+  }
   await refreshSession();
+}
+
+// 改显示昵称：本机立即生效，停手后再同步
+let nameTimer = 0;
+export function rename(nickname) {
+  if (!net.online || !nickname.trim()) return;
+  state.ent.nickname = nickname.trim();
+  save();
+  clearTimeout(nameTimer);
+  nameTimer = setTimeout(() => api('nickname', { nickname: state.ent.nickname }).catch(() => {}), 800);
 }
 
 export async function redeem(code) {
@@ -75,15 +151,18 @@ export async function pickSkin(skin) {
   setEntitlements((await api('pick', { skin })).ent);
 }
 
-export async function useInviteCode(code) {
-  setEntitlements((await api('invite', { code })).ent);
+// 返回这次绑定到账的奖励文案
+export async function bindInvite(code) {
+  const result = await api('invite/bind', { code, device: deviceId });
+  setEntitlements(result.ent);
+  return result.pending.flatMap((reward) => applyReward(reward));
 }
 
-// 注册账号的免费进度定时同步到服务器
+// 免费进度定时同步到服务器(换设备用 UID 登录时带回来)
 let timer = 0;
 let sent = '';
 async function pushProgress() {
-  if (!net.online || !state.ent.registered) return;
+  if (!net.online || !state.token) return;
   const text = JSON.stringify(state.progress);
   if (text === sent) return;
   try {

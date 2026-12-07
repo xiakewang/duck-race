@@ -1,10 +1,10 @@
 // 联机二进制协议与外观校验(客户端与 Worker 共用)
 import { SKINS, ACCESSORIES, MODEL_OPTIONS, FINISHES } from '../config.js';
-import { TRAILS, PAID_SKINS, EXCLUSIVE, INVITE } from '../catalog.js';
+import { TRAILS, entitled } from '../catalog.js';
 
 export const SNAP = 1;
 export const FAR = 2;
-export const ITEM_CODES = [null, 'ink', 'nitro'];
+export const ITEM_CODES = [null, 'ink', 'nitro', 'shockwave', 'shield'];
 export const FLAG = { left: 1, right: 2, asleep: 4, boost: 8, spin: 16, finished: 32, nitro: 64, turbo: 128 };
 export const SKIN_KEYS = Object.keys(SKINS);
 
@@ -77,15 +77,12 @@ export function decode(buffer) {
 
 export const cleanName = (name) => String(name ?? '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 8) || '无名鸭';
 
-// 按服务器权益清洗报名外观：没买/没解锁的付费款与专属外观一律换掉(免费款不校验)
+// 按服务器权益清洗报名外观：没解锁的权益款一律换掉(免费款不校验)
 export function sanitizeLook(look, ent) {
   const has = (table, key) => typeof key === 'string' && Object.hasOwn(table, key);
-  const canDiy = ent.diy || ent.invites >= INVITE.diy;
+  const allowed = (ref) => entitled(ref, ent) !== false;
   let skin = has(SKINS, look?.skin) ? look.skin : 'classic';
-  if (PAID_SKINS.includes(skin) && !ent.paid.includes(skin)) skin = 'classic';
-  if (skin === 'porcelain' && ent.invites < INVITE.porcelain) skin = 'classic';
-  if (skin === 'diy' && !canDiy) skin = 'classic';
-  const allowed = (ref) => !EXCLUSIVE.includes(ref) || ent.exclusive.includes(ref);
+  if (!allowed(`skin:${skin}`)) skin = 'classic';
   const accessories = (Array.isArray(look?.accessories) ? look.accessories : [])
     .filter((a) => has(ACCESSORIES, a) && allowed(`acc:${a}`))
     .slice(0, 5);
