@@ -523,8 +523,40 @@ export class Race {
       duck.size = damp(duck.size, duck.giant > 0 ? ITEMS.giant.scale : 1, 7, dt);
       if (duck.faceT > 0 && (duck.faceT -= dt) <= 0) duck.faceModel = null; // 恢复原造型
     }
+    this.#sanitize();
     // 模拟只需要每只鸭的水平位置(涌浪判定用)；水面起伏、倾斜、朝向这些纯视觉量由渲染帧每帧只给镜头附近的鸭算一次
     for (const duck of this.ducks) this.track.toWorld(duck.s, duck.l, duck.position);
+  }
+
+  // 防 NaN/Infinity 污染：任何一只鸭的位置/速度/体型出现非法数值，立即回退到上一步的有效值(否则会经碰撞传染给全场、再把镜头永久锁死)
+  #sanitize() {
+    const maxS = this.track.length - 1;
+    for (const d of this.ducks) {
+      if (Number.isFinite(d.s) && Number.isFinite(d.l) && Number.isFinite(d.vs) && Number.isFinite(d.vl)) {
+        d.goodS = d.s;
+        d.goodL = d.l;
+      } else {
+        d.s = d.goodS ?? RACE.startS;
+        d.l = d.goodL ?? 0;
+        d.vs = Number.isFinite(d.vs) ? d.vs : 0;
+        d.vl = 0;
+        d.drift = 0;
+        d.driftCharge = 0;
+        d.stunt = 0;
+        d.captive = false;
+        d.lift = 0;
+        d.frozen = 0;
+      }
+      if (d.s > maxS) d.s = maxS;
+      if (!Number.isFinite(d.size)) d.size = 1;
+      if (!Number.isFinite(d.boostMul)) d.boostMul = 1;
+      if (!Number.isFinite(d.giant)) d.giant = 0;
+      if (!Number.isFinite(d.lift)) d.lift = 0;
+      if (!Number.isFinite(d.kick)) d.kick = 0;
+      if (!Number.isFinite(d.nitro)) d.nitro = 0;
+      if (!Number.isFinite(d.turbo)) d.turbo = 0;
+      if (!Number.isFinite(d.waterY)) d.waterY = 0;
+    }
   }
 
   #drive(duck, dt, time) {
@@ -793,7 +825,7 @@ export class Race {
     if (a.captive || b.captive || a.hop > 0 || b.hop > 0 || a.stunt > 0 || b.stunt > 0) return;
     const reach = RACE.duckRadius * (Math.min(a.size, 2.2) + Math.min(b.size, 2.2));
     const d2 = ds * ds + dl * dl;
-    if (d2 >= reach * reach || d2 < 1e-6) return;
+    if (!(d2 < reach * reach) || !(d2 >= 1e-6)) return; // 写成取反形式：NaN 也会在这里被挡掉
     const d = Math.sqrt(d2);
     const ns = ds / d;
     const nl = dl / d;

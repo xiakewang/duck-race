@@ -163,6 +163,7 @@ const ui = new UI({
   onRestart() {
     ui.clearInk();
     resetFeed();
+    resetCameraState();
     const wasDaily = Boolean(race.daily);
     if (wasDaily) leaveDaily();
     PLAYER.nature = false;
@@ -486,6 +487,7 @@ function beginCountdown() {
 
 // 重建整场比赛(换模式、批量起名后用)，不改赛程
 function rebuildRace() {
+  resetCameraState();
   race.reset();
   river.buildZones();
   ducks.reset(race.ducks);
@@ -494,6 +496,15 @@ function rebuildRace() {
   race.setupPartner();
   ducks.relabel(race.ducks[1]);
   rig.update(race.view, mode, time, 0, true);
+}
+
+// 每局重开/重建赛场：镜头模式、特写、巨大化拉远、弹性状态、目标引用一并清零
+function resetCameraState() {
+  cut = null;
+  finishWait = 0;
+  race.focus = null;
+  rig.resetState();
+  rig.setCloseup(false);
 }
 
 function resetSpectate() {
@@ -516,6 +527,7 @@ function leaveDaily() {
 // 换赛程/鸭子数量：重建中心线 → 重新生成机关/道具箱 → 重置河道分段与鸭群
 function applyCourse(key, count = RACE.duckCount) {
   setCourse(key, count);
+  resetCameraState();
   track.rebuild();
   race.reset();
   river.rebuild();
@@ -555,6 +567,7 @@ async function startDaily(simulated) {
   race.daily = { seed: status.raceKey, entries };
   setCourse(DAILY.course, DAILY.rosterSize); // 全服赛固定 80 只，保证各端同一场比赛
   seedRandom(status.raceKey); // 赛道中心线也要用同一颗种子
+  resetCameraState();
   track.rebuild();
   race.reset();
   river.rebuild();
@@ -577,6 +590,12 @@ function onNatureToggle(on) {
 
 // 观赛镜头：第 1 名每帧跟随，其余固定
 function updateFocus() {
+  // 观赛/特写目标已不在场(重建赛场后遗留的旧引用)：回到玩家，避免镜头盯着一只已被移除的鸭
+  if (race.focus && race.ducks[race.focus.id] !== race.focus) race.focus = null;
+  if (cut && race.ducks[cut.duck.id] !== cut.duck) {
+    cut = null;
+    rig.setCloseup(false);
+  }
   if (!auto()) {
     race.focus = null;
     return;
@@ -995,6 +1014,12 @@ function updateOverlay() {
 }
 
 const STEP = 1 / 60;
+const guardSeen = new Set();
+function guard(where, error) {
+  if (guardSeen.has(where)) return; // 同一位置只打印一次，避免刷屏拖慢帧率
+  guardSeen.add(where);
+  console.error(`[tick] ${where} 抛出异常，已跳过本步：`, error);
+}
 let lastFocusS = 0;
 let accumulator = 0;
 let time = 0;
@@ -1105,8 +1130,10 @@ ui.update(race);
 rig.update(race.player, mode, 0, 0, true);
 
 function tick(now) {
-  const dt = Math.min(Math.max(0, (now - last) / 1000), 0.033); // 钳制单帧时长，偶发卡帧也不会让鸭群跳变
-  last = now;
+  // 钳制单帧时长(切后台/弹通知/掉帧后的第一帧可能是几秒)：上限 0.033 s(比 0.05 更严)，非法值按 0 处理
+  const rawDt = (now - last) / 1000;
+  const dt = Number.isFinite(rawDt) ? Math.min(Math.max(0, rawDt), 0.033) : 0;
+  last = Number.isFinite(now) ? now : performance.now();
 
   if (mode === 'countdown') {
     countdown -= dt;
@@ -1136,7 +1163,13 @@ function tick(now) {
   let ran = 0;
   while (accumulator >= STEP) {
     time += STEP;
-    race.step(STEP, time);
+    try {
+      race.step(STEP, time);
+    } catch (error) {
+      guard('race.step', error); // 模拟抛错不能中断整帧(否则画面与镜头一起冻住)
+      accumulator = 0;
+      break;
+    }
     accumulator -= STEP;
     ran++;
     if (ran >= 4 && performance.now() - simStart > budget) {
@@ -1152,9 +1185,19 @@ function tick(now) {
     directorInfo();
   }
   // 视觉姿态(水面起伏/倾斜)每渲染帧只给镜头附近的鸭算一次
-  race.updateTransforms(time, dt, race.view.s);
+  try {
+    race.updateTransforms(time, dt, race.view.s);
+  } catch (error) {
+    guard('updateTransforms', error);
+  }
 
-  for (const event of race.events.splice(0)) handle(event);
+  for (const event of race.events.splice(0)) {
+    try {
+      handle(event);
+    } catch (error) {
+      guard(`event:${event.type}`, error); // 事件里引用了已移除的鸭/特效时，只丢这一个事件
+    }
+  }
   updateFocus();
   if (finishWait > 0 && mode === 'race' && ((finishWait -= dt) <= 0 || race.finishCount >= race.ducks.length)) {
     finishWait = 0;
@@ -1170,16 +1213,35 @@ function tick(now) {
   const focus = race.view;
   const jumped = Math.abs(focus.s - lastFocusS) > 120; // 镜头切到远处：河道分段立刻补齐，镜头直接跳过去
   lastFocusS = focus.s;
-  updateAtmosphere();
-  river.update(time, focus.s, jumped);
+  // 相机优先：下面任何一步抛错，都先保证相机更新和渲染照常进行
+  try {
+    updateAtmosphere();
+    river.update(time, focus.s, jumped);
+  } catch (error) {
+    guard('river', error);
+  }
   rig.update(focus, inMenu ? 'menu' : mode === 'countdown' ? 'countdown' : 'race', time, dt, jumped);
-  boxes.update(time, race.boxes, focus.s);
-  effects.update(dt, time, race, renderer.domElement.height, inMenu);
-  ducks.sync(race.ducks, rig.camera, inMenu ? race.player.position : null, time, dt, innerHeight);
+  try {
+    boxes.update(time, race.boxes, focus.s);
+    effects.update(dt, time, race, renderer.domElement.height, inMenu);
+    ducks.sync(race.ducks, rig.camera, inMenu ? race.player.position : null, time, dt, innerHeight);
+  } catch (error) {
+    guard('render-prep', error);
+  }
   renderer.render(scene, rig.camera);
-  updateOverlay();
-  adaptResolution(now);
+  try {
+    updateOverlay();
+    adaptResolution(now);
+  } catch (error) {
+    guard('overlay', error);
+  }
 }
+
+// 切回前台：丢掉积压的时间，避免第一帧一次性追赶
+document.addEventListener('visibilitychange', () => {
+  last = performance.now();
+  accumulator = 0;
+});
 renderer.setAnimationLoop(tick);
 
 if (import.meta.env.DEV) window.__game = { setSpeed, controls, race, renderer, scene, rig, river, ducks, effects, ui, extras, startDaily, get mode() { return mode; } };

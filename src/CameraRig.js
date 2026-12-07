@@ -38,6 +38,87 @@ export class CameraRig {
     this.stretch = 0; // Z 轴弹性：加速后仰(+)、减速/撞墙前倾(-)
     this.vsSm = 0;
     this.giantZoom = 0; // 主角巨无霸时的拉远程度(0~1，平滑)
+    // 防卡死：上一帧确认有效的机位/注视点，出现 NaN/Infinity 时回退
+    this.lastPos = new THREE.Vector3(0, 6, -6);
+    this.lastTarget = new THREE.Vector3();
+    this.hasValid = false;
+    this.warned = false;
+  }
+
+  // 每局重开/换赛程/换模式时调用：清掉所有弹性、特写、巨大化、抖动等残留状态(用户手动开的竖屏安全框 aerial 保留)
+  resetState() {
+    this.closeup = this.closeupGoal = 0;
+    this.aerial = this.aerialGoal;
+    this.giantZoom = 0;
+    this.pull = 0;
+    this.stretch = 0;
+    this.vsSm = 0;
+    this.lift = 0;
+    this.air = 0;
+    this.boost = 0;
+    this.trauma = 0;
+    this.lat = undefined;
+    this.shift = -1;
+    this.hasValid = false;
+  }
+
+  #finite() {
+    const v = (a) => Number.isFinite(a.x) && Number.isFinite(a.y) && Number.isFinite(a.z);
+    const q = this.camera.quaternion;
+    return (
+      v(this.position) && v(this.target) && v(this.goalPosition) && v(this.goalTarget) && v(this.camera.position) &&
+      Number.isFinite(q.x + q.y + q.z + q.w) && Number.isFinite(this.camera.fov) && this.camera.fov > 5 && this.camera.fov < 150 &&
+      Number.isFinite(this.followS + this.pull + this.stretch + this.vsSm + this.lift + this.boost + this.giantZoom + this.closeup + this.aerial + (this.air ?? 0) + (this.lat ?? 0))
+    );
+  }
+
+  // 坏值恢复：清空弹性状态 → 以快照模式重算标准机位 → 仍然异常就回退到上一帧有效坐标
+  #recover(player, mode, time) {
+    if (!this.warned) {
+      this.warned = true;
+      console.warn('[CameraRig] 检测到非法相机数值，已自动重置机位');
+    }
+    const keepGoal = [this.closeupGoal, this.aerialGoal];
+    this.resetState();
+    [this.closeupGoal, this.aerialGoal] = keepGoal.map((x) => (x === 1 ? 1 : 0));
+    this.baseFov = Number.isFinite(this.baseFov) ? this.baseFov : 50;
+    this.camera.fov = this.baseFov;
+    this.camera.updateProjectionMatrix();
+    try {
+      this.#step(player, mode, time, 0, true);
+    } catch {
+      // 落到下面的回退
+    }
+    if (this.#finite()) return;
+    this.position.copy(this.lastPos);
+    this.target.copy(this.lastTarget);
+    this.goalPosition.copy(this.lastPos);
+    this.goalTarget.copy(this.lastTarget);
+    this.followS = Number.isFinite(player?.s) ? player.s : 0;
+    this.camera.position.copy(this.lastPos);
+    this.camera.lookAt(this.lastTarget);
+    this.camera.fov = this.baseFov;
+    this.camera.updateProjectionMatrix();
+  }
+
+  update(player, mode, time, dt, snap = false) {
+    // dt 截断：切后台/弹通知/掉帧后的大间隔不会把弹性插值推到失控
+    dt = Number.isFinite(dt) ? Math.min(Math.max(dt, 0), 0.05) : 0;
+    if (!Number.isFinite(time)) time = 0;
+    try {
+      this.#step(player, mode, time, dt, snap);
+    } catch (error) {
+      // 目标鸭/特效对象已被移除等：当帧不让异常中断循环
+      if (!this.warned) console.warn('[CameraRig] update 异常', error);
+      this.warned = true;
+    }
+    if (!this.#finite()) {
+      this.#recover(player, mode, time);
+      return;
+    }
+    this.lastPos.copy(this.position);
+    this.lastTarget.copy(this.target);
+    this.hasValid = true;
   }
 
   setCloseup(on) {
@@ -89,7 +170,7 @@ export class CameraRig {
     this.trauma = Math.min(1, this.trauma + amount);
   }
 
-  update(player, mode, time, dt, snap = false) {
+  #step(player, mode, time, dt, snap = false) {
     if (mode === 'menu') {
       // 大厅实时展示：支持 360° 拖拽旋转视角 + 惯性 + 空闲轻柔巡航
       if (!this.orbitDragging) {
@@ -161,6 +242,8 @@ export class CameraRig {
         this.camera.position.copy(player.position).addScaledVector(this.safe.normalize(), min);
       }
     }
+    // 注视点与机位重合会让 lookAt 退化成 NaN 姿态：错开一点
+    if (this.camera.position.distanceToSquared(this.target) < 1e-6) this.target.z += 0.05;
     this.camera.lookAt(this.target);
 
     if (this.trauma > 0) {
