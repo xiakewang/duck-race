@@ -45,14 +45,14 @@ export default {
       const body = await request.json().catch(() => ({}));
       const token = bearer(request);
       let result;
-      if (path === '/api/session') result = await hub.session(token, body.device, ip, body.nickname);
+      if (path === '/api/session') result = await hub.session(token, ip, body.nickname);
       else if (path === '/api/nickname') result = await hub.rename(token, body.nickname);
       else if (path === '/api/password') result = await hub.setPassword(token, body.password);
       else if (path === '/api/login') result = await hub.login(token, body.uid, body.password, ip);
       else if (path === '/api/progress') result = await hub.saveProgress(token, body.progress);
       else if (path === '/api/redeem') result = await hub.redeem(token, body.code, ip);
       else if (path === '/api/pick') result = await hub.pick(token, body.skin);
-      else if (path === '/api/invite/bind') result = await hub.bindInvite(token, body.code, body.device, ip);
+      else if (path === '/api/invite/bind') result = await hub.bindInvite(token, body.code, ip);
       else if (path === '/api/rooms') result = await hub.createRoom(token, { distance: clampDistance(body.distance), max: clampMax(body.max) }, ip);
       else if (path === '/api/admin/codes') {
         if (!env.ADMIN_KEY || token !== env.ADMIN_KEY) return json({ error: 'unauthorized' }, 401);

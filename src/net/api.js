@@ -10,7 +10,7 @@ const BASE = configured.replace(/^ws/, 'http').replace(/\/$/, '');
 
 export const net = { online: false, notices: [], country: '' };
 
-// 设备标识(只用于邀请与排位的防刷)：随机生成并单独保存，退出登录不清
+// 设备标识(只用于排位去重)：随机生成并单独保存，退出登录不清
 export const deviceId = (() => {
   const make = () => `${Date.now().toString(36)}-${[...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, '0')).join('')}`;
   try {
@@ -71,7 +71,7 @@ function nicknameHint() {
   }
   return randomNick();
 }
-const session = () => api('session', { device: deviceId, nickname: nicknameHint() });
+const session = () => api('session', { nickname: nicknameHint() });
 
 // 拿到服务器会话：建/续游客档案，同步权益，领取离线期间的大漂流奖励
 function adopt(result) {
@@ -161,7 +161,7 @@ export async function pickSkin(skin) {
 
 // 返回这次绑定到账的奖励文案
 export async function bindInvite(code) {
-  const result = await api('invite/bind', { code, device: deviceId });
+  const result = await api('invite/bind', { code });
   setEntitlements(result.ent);
   return result.pending.flatMap((reward) => applyReward(reward));
 }

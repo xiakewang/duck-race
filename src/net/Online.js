@@ -4,7 +4,7 @@ import { ITEMS, SKINS, RACE } from '../config.js';
 import { BASE_COLORS } from '../catalog.js';
 import { state } from '../profile.js';
 import { makeDuck } from '../Race.js';
-import { wsUrl, deviceId } from './api.js';
+import { api, wsUrl, deviceId } from './api.js';
 import { decode, FLAG, SNAP } from './protocol.js';
 import { NET, createBody, stepBody, useTurbo, buildBoxes, buildLairs, lairState, lairStrikes, finishS, halfAt, roomMode, rulesOf, wander } from './sim.js';
 import { separate } from './separate.js';
@@ -63,8 +63,22 @@ export class Online {
       if (this.phase === 'racing' && e.reason !== 'replaced' && this.retries++ < 20) {
         this.hooks.toast('连接中断，正在重连…(鸭子自由漂流中)');
         this.timer = setTimeout(() => !this.done && this.#open(), 1500);
+      } else if (this.phase === 'lobby' && this.joined && this.mode !== 'private' && !['replaced', 'finished', 'moved', 'err'].includes(e.reason) && this.retries++ < 20) {
+        // 候场可能要等很久：掉线后重新进当前这一场(原来那间可能已经发车了)
+        this.timer = setTimeout(() => this.#requeue(), 1500);
       } else this.#end(e.reason === 'replaced' ? '已在其他窗口进入房间' : '与房间的连接已断开');
     };
+  }
+
+  async #requeue() {
+    try {
+      this.room = (await api(`open?mode=${this.mode}`)).room;
+    } catch {
+      // 取不到就还连原来的房间
+    }
+    if (this.done) return;
+    this.joined = false;
+    this.#open();
   }
 
   #end(reason) {

@@ -774,8 +774,7 @@ async function boot() {
           : `热身友谊局：有效独立玩家 ${m.score.n}/${m.score.min}，本局不计积分`);
       }
       if (kind === 'drift') {
-        if (!m.qualified) awards.push('完赛率不足 80%，本局无奖励');
-        else if (m.reward && !m.reward.finisher && !m.reward.top && !m.reward.champion) awards.push('今天的大漂流奖励已经领过啦');
+        if (m.reward && !m.reward.finisher && !m.reward.top && !m.reward.champion) awards.push('今天的大漂流奖励已经领过啦');
       }
       const board = m.board.map((r) => ({ rank: r.rank, name: r.name, me: r.pid === pid }));
       if (m.rank > board.length) board.push({ rank: m.rank, name: PLAYER.name, me: true });
@@ -804,6 +803,17 @@ async function boot() {
   };
 
   function leaveOnline() {
+    // 大漂流开赛后离开：参与奖等这一场结算后到账
+    if (session?.mode === 'drift' && session.phase === 'racing' && mode !== 'finished') {
+      setTimeout(async () => {
+        try {
+          await refreshSession();
+          if (net.notices.length) ui.toast(net.notices.splice(0).join(' · '));
+        } catch {
+          // 下次打开页面时到账
+        }
+      }, 5 * 60e3);
+    }
     session?.close();
     session = null;
     arenaDistance = 0;

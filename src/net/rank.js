@@ -26,7 +26,7 @@ export function dailyReward(rank) {
   return null;
 }
 
-// 每日全球大漂流：参与并完赛得配色；前 10% 加焕新券与配饰；第 1 名加皇冠与焕新券。每档每天一次
+// 每日全球大漂流：开赛时在场即得配色(中途离开也算)；名次奖要看到终点——前 10% 加焕新券与配饰，第 1 名加皇冠与焕新券。每档每天一次
 export const DRIFT_REWARD = { topShare: 0.1, topRefresh: 1, championRefresh: 3, crown: 'acc:globalCrown' };
 
 // 总积分里程碑(永久解锁)与殿堂徽章
@@ -40,3 +40,12 @@ export const HALL = 10;
 // 服务器的「一天」按北京时间 0 点切换
 export const serverDay = (at = Date.now()) => new Date(at + 8 * 3600e3).toISOString().slice(0, 10);
 export const nextServerMidnight = (at = Date.now()) => Date.parse(`${serverDay(at)}T00:00:00+08:00`) + 86400e3;
+
+// 大漂流每天固定开闸的整点(北京时间)
+export const DRIFT_HOURS = [11, 21];
+export const DRIFT_TIMES = DRIFT_HOURS.map((h) => `${String(h).padStart(2, '0')}:00`);
+export function nextOpening(at = Date.now()) {
+  const midnight = nextServerMidnight(at) - 86400e3;
+  const today = DRIFT_HOURS.map((h) => midnight + h * 3600e3).find((time) => time > at);
+  return today ?? midnight + 86400e3 + DRIFT_HOURS[0] * 3600e3;
+}

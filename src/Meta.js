@@ -10,7 +10,7 @@ import {
 } from './profile.js';
 import { net, api, connect, login, logout, setPassword, knownPassword, suggestPassword, redeem, pickSkin, bindInvite, refreshSession } from './net/api.js';
 import { t } from './i18n/locales.ts';
-import { RANKED, MILESTONES, HALL, TEMP_HOURS, DRIFT_REWARD, dailyReward } from './net/rank.js';
+import { RANKED, MILESTONES, HALL, TEMP_HOURS, DRIFT_REWARD, DRIFT_TIMES, dailyReward } from './net/rank.js';
 import { NET } from './net/sim.js';
 import { PRODUCTS, detectRegion, isPlaceholder } from './config/shop.ts';
 
@@ -38,6 +38,12 @@ export const parseNames = (text) => text.split(/[\n,，、;；\t]+/).map((s) => 
 
 const MODE_NAMES = { classic: '经典竞速', brawl: '百鸭大乱斗' };
 // 打开后不因档案变化重绘的视图(里面有正在输入的内容)
+// 倒计时：时:分:秒
+const clock = (ms) => {
+  const s = Math.ceil(ms / 1000);
+  const two = (n) => String(n).padStart(2, '0');
+  return `${s >= 3600 ? `${Math.floor(s / 3600)}:` : ''}${two(Math.floor(s / 60) % 60)}:${two(s % 60)}`;
+};
 const FORM_VIEWS = ['account', 'nature', 'private', 'practice', 'shop', 'diy'];
 
 export class Meta {
@@ -222,7 +228,7 @@ export class Meta {
       ent.invitedBy
         ? h('div.task', {}, h('b', {}, '✅ 已绑定好友邀请码'))
         : h('div.form-row', {}, code, this.#button('确认绑定', () => this.#run(async () => (await bindInvite(code.value)).join(' · ')), 'hot')),
-      h('p.note', {}, `填写成功立得潮流焕新券 +${INVITE.gift}。每个账号终身只能填 1 次，可以和好友互填；同一设备或同一网络无效。`),
+      h('p.note', {}, `填写成功立得潮流焕新券 +${INVITE.gift}。每个账号终身只能填 1 次，不能填自己的，可以和好友互填。`),
       this.#button('刷新邀请人数', () => this.#run(refreshSession, '已刷新'))
     ];
   }
@@ -458,14 +464,15 @@ export class Meta {
         `撞河道道具箱开道具：${ITEMS.ink.icon} 墨汁(遮挡对手视野约 1.8 秒) · 🌀 震波(弹开周围鸭子) · ${ITEMS.shield.icon} 护盾(几秒内免疫道具、撞击和触手) · ⚡️ 涡轮加速。`,
         '百鸭大乱斗的技能冷却快一倍以上，道具箱更密、碰撞更激烈。'),
       item('真人匹配(手操排位)',
-        `经典竞速 / 百鸭大乱斗分池匹配，固定 ${NET.matchDistance} 米，全员真人。`,
+        `经典竞速 / 百鸭大乱斗分池匹配，固定 ${NET.matchDistance} 米，全员真人，满 ${NET.matchMin} 人开始倒计时。`,
         `有效独立玩家不足 ${RANKED.min} 人是热身友谊局，全员 0 分(同一网络或设备只算 1 人)。`,
         `人数系数：10~29 人 ×${t1}、30~59 人 ×${t2}、60~99 人 ×${t3}、100 人以上 ×${t4}。`,
         `仅完赛且没挂机的前 30% 得分：第 1 名 ${RANKED.first}、前 5% ${RANKED.places[0][1]}、前 15% ${RANKED.places[1][1]}、前 30% ${RANKED.places[2][1]}(再乘系数)，其余 0 分。`),
       item('每日全球大漂流(零操作)',
         `固定 ${NET.driftDistance} 米。小鸭穿着各自的皮肤顺水漂流，道具与冲刺冷却好立即自动释放；可随时切换镜头看自己或任意选手。`,
-        '看完全场并完赛：随机解锁 1 个基础配色(已集齐则潮流焕新券 +1)。',
-        `前 10%：另得潮流焕新券 +${DRIFT_REWARD.topRefresh} 和 1 款基础配饰。第 1 名：全球锦鲤皇冠 + 潮流焕新券 +${DRIFT_REWARD.championRefresh}，并在大厅展示。`,
+        `每天 ${DRIFT_TIMES.join(' 和 ')}(北京时间)开闸，到点时在房间里就发车。`,
+        '参与奖：开赛时在场即可(中途离开也算)，结算后随机解锁 1 个基础配色(已集齐则潮流焕新券 +1)。',
+        `名次奖要看到终点。前 10%：另得潮流焕新券 +${DRIFT_REWARD.topRefresh} 和 1 款基础配饰。第 1 名：全球锦鲤皇冠 + 潮流焕新券 +${DRIFT_REWARD.championRefresh}，并在大厅展示。`,
         '以上三档奖励每人每天各一次。大漂流不计日常任务与成就。'),
       item('单机练习', '和 AI 鸭练手，经典竞速或大乱斗任选，人数与距离可自定义。超过 1 万米自动变为超长自然漂流。'),
       item('好友私密房', '创建房间生成 6 位房间码，自定义人数与距离，房主发车。不计积分。'),
@@ -479,7 +486,7 @@ export class Meta {
   view_match() {
     const card = (mode, icon, text) => h('button.mode-card', { onclick: () => (this.close(), this.actions.startMatch(mode)) }, h('b', {}, `${icon} ${MODE_NAMES[mode]}`), h('small', {}, text));
     return ['⚔️ 真人匹配', [
-      h('p.note', {}, `全员真人手操 · 固定 ${NET.matchDistance} 米 · 满 ${RANKED.min} 位有效玩家计排位积分`),
+      h('p.note', {}, `全员真人手操 · 固定 ${NET.matchDistance} 米 · 满 ${NET.matchMin} 人发车`),
       card('classic', '🏁', '拼走线和漂移，道具适中'),
       card('brawl', '💥', '道具箱更密、冷却更快、互相弹开'),
       this.#button('🏆 查看排行榜', () => this.open('leaderboard'))
@@ -566,15 +573,18 @@ export class Meta {
 
     if (!isPrivate) {
       const left = data.left;
-      panel.replaceChildren(
+      panel.replaceChildren(...[
         h('h2', {}, title),
         h('strong', {}, `已集结 ${data.n} 人`),
-        h('p.count', {}, left === null || left === undefined ? '等待玩家加入…' : `${Math.ceil(left / 1000)} 秒后发车`),
+        h('p.count', {}, left === null || left === undefined
+          ? `等待玩家加入，还差 ${Math.max(1, NET.matchMin - data.n)} 人开始倒计时`
+          : mode === 'drift' ? `距开闸 ${clock(left)}` : `${Math.ceil(left / 1000)} 秒后发车`),
+        mode === 'drift' && h('p.note', {}, `每天 ${DRIFT_TIMES.join(' 和 ')}(北京时间)开闸，请保持页面打开。`),
         h('p.note', {}, mode === 'drift'
           ? `${data.distance} 米 · 零操作自然漂流，技能自动释放`
           : `${data.distance} 米 · 手操排位 · 满 ${RANKED.min} 位独立玩家计分`),
         h('div.form-row', {}, copy, leave)
-      );
+      ].filter(Boolean));
       return;
     }
 

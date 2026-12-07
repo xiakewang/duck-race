@@ -13,6 +13,7 @@ export const NET = {
   grace: 45,            // 首位冲线后再等这么久收场
   countdown: 3,
   lobby: { first: 15, extend: 2, max: 30, lockAt: 50, lock: 5 },
+  matchMin: 10,         // 真人匹配凑满这么多人才开始倒计时
   matchLobby: { first: 20, extend: 2, max: 45, lockAt: 100, lock: 5 },
   near: 60,             // AOI：每人只下发最近 60 名对手的完整状态
   farMax: 4000          // 远景轻量坐标上限(超过则等距抽样)

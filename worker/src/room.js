@@ -1,7 +1,7 @@
 // 一个房间 = 一场比赛。玩法由房间名决定(见 sim.roomMode)：大漂流 / 真人匹配自动倒计时，好友房房主发车。服务器权威模拟，零人机。
 import { DurableObject } from 'cloudflare:workers';
 import { ITEMS } from '../../src/config.js';
-import { RANKED, DRIFT_REWARD, pointsFor, multiplierOf } from '../../src/net/rank.js';
+import { RANKED, DRIFT_REWARD, pointsFor, multiplierOf, nextOpening } from '../../src/net/rank.js';
 import { NET, createBody, stepBody, useTurbo, buildBoxes, buildLairs, lairStrikes, grab, finishS, roomMode, rulesOf, rollOnlineItem, wander } from '../../src/net/sim.js';
 import { writeNear, writeFar, encodeSnap, flagsOf, sanitizeLook, cleanName, SKIN_KEYS, NEAR_SIZE, FAR_SIZE, FAR } from '../../src/net/protocol.js';
 
@@ -164,12 +164,22 @@ export class RaceRoom extends DurableObject {
     return this.mode === 'private' ? this.config.distance : this.mode === 'drift' ? NET.driftDistance : NET.matchDistance;
   }
 
-  // 第 2 人开 15 秒；之后每人 +2 秒(总上限 30 秒)；满 50 人锁定最后 5 秒
+  // 自动发车需要的最少人数
+  get minPlayers() {
+    return this.rules.ranked ? NET.matchMin : 1;
+  }
+
+  // 凑够最少人数开倒计时；之后每人加时(有总上限)；人数很多时锁定最后几秒
   #countdownOnJoin() {
     const { first, extend, max, lockAt, lock } = this.rules.ranked ? NET.matchLobby : NET.lobby;
     const now = Date.now();
     const n = this.players.size;
-    if (n < 2) return;
+    // 大漂流不看人数：定点开闸
+    if (this.mode === 'drift') {
+      this.deadline ||= nextOpening(now);
+      return;
+    }
+    if (n < this.minPlayers) return;
     if (!this.deadline) {
       this.deadline = now + first * 1000;
       this.hardDeadline = now + max * 1000;
@@ -210,7 +220,7 @@ export class RaceRoom extends DurableObject {
     // 比赛中断线：不踢出、不代打，鸭子随水流自由漂流
     if (this.phase !== 'lobby') return;
     this.players.delete(player.pid);
-    if (this.mode !== 'private' && this.players.size < 2) {
+    if (this.mode !== 'private' && this.players.size < this.minPlayers) {
       this.deadline = 0;
       this.locked = false;
     }
@@ -323,6 +333,11 @@ export class RaceRoom extends DurableObject {
       p.turboAt = 1 + Math.random() * 4; // 自动场错开首次冲刺
     });
     this.order = list;
+    // 开赛瞬间在场就登记参与奖：之后离开、甚至房间被回收都领得到
+    if (this.mode === 'drift') {
+      const readyAt = this.startAt + (this.distance / NET.pace) * 1500;
+      this.ctx.waitUntil(this.hub.driftEnroll(list.map((p) => p.account), readyAt));
+    }
     this.#broadcast({ t: 'start', in: NET.countdown * 1000, n: list.length, distance: this.distance });
     if (this.mode !== 'private') this.ctx.waitUntil(this.hub.advance(this.name));
   }
@@ -402,7 +417,7 @@ export class RaceRoom extends DurableObject {
   #tick() {
     const now = Date.now();
     if (this.phase === 'lobby') {
-      if (this.mode !== 'private' && this.deadline && now >= this.deadline && this.players.size >= 2) return this.#start();
+      if (this.mode !== 'private' && this.deadline && now >= this.deadline && this.players.size >= this.minPlayers) return this.#start();
       if (this.lobbyDirty || now - this.lastTop > 1000) {
         this.lastTop = now;
         this.#sendLobby();
@@ -516,8 +531,11 @@ export class RaceRoom extends DurableObject {
     try {
       if (mode === 'drift') {
         const topCut = Math.max(1, Math.ceil(total * DRIFT_REWARD.topShare));
-        // 要看到本局结束(连接还在)才有奖
-        const list = order.map((p, i) => ({ p, champion: i === 0 && total > 1, top: i < topCut && total > 1 })).filter((r) => r.p.ws && qualified(r.p));
+        // 参与奖人人有份；名次奖要看到本局结束(连接还在)且完赛达标
+        const list = order.map((p, i) => {
+          const eligible = total > 1 && Boolean(p.ws) && qualified(p);
+          return { p, champion: eligible && i === 0, top: eligible && i < topCut };
+        });
         const champion = list.find((r) => r.champion);
         granted = await this.hub.driftAward(
           list.map((r) => ({ pid: r.p.account, champion: r.champion, top: r.top })),

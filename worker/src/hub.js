@@ -8,7 +8,6 @@ const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // 卡密与会话令牌
 const random = (n, alphabet = ALPHABET) => [...crypto.getRandomValues(new Uint8Array(n))].map((b) => alphabet[b % alphabet.length]).join('');
 const hex = (bytes) => [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, '0')).join('');
 const fail = (error) => ({ error });
-const DEVICE = /^[A-Za-z0-9-]{16,64}$/;
 
 async function hashPassword(password, salt) {
   const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
@@ -16,12 +15,9 @@ async function hashPassword(password, salt) {
   return hex(bits);
 }
 
-// 只存 IP 的摘要，用来识别自己刷自己
-const hashIp = async (ip) => hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`duckdrift:${ip}`))).slice(0, 16);
-
 const blank = (pid) => ({
   pid, uid: '', nickname: '', hash: '', salt: '', inviteCode: '', invites: 0, invitedBy: '', vouchers: 0, paid: [], diy: false,
-  exclusive: [], temp: {}, total: 0, day: { date: '', points: 0 }, progress: null, pending: [], daily: {}, devices: [], ip: '', invitees: []
+  exclusive: [], temp: {}, total: 0, day: { date: '', points: 0 }, progress: null, pending: [], daily: {}
 });
 
 export class Hub extends DurableObject {
@@ -90,13 +86,8 @@ export class Hub extends DurableObject {
     };
   }
 
-  async #remember(p, device, ip) {
-    p.ip = await hashIp(ip);
-    if (DEVICE.test(device ?? '') && !p.devices.includes(device)) p.devices = [...p.devices, device].slice(-5);
-  }
-
   // 打开游戏时调用：没有有效 token 就建一个游客档案；顺带领走离线时排队的奖励
-  async session(token, device, ip, nickname) {
+  async session(token, ip, nickname) {
     await this.#settle();
     let p = await this.#byToken(token);
     if (!p) {
@@ -106,7 +97,7 @@ export class Hub extends DurableObject {
     }
     await this.#ensureUid(p, nickname);
     await this.#ensureCode(p);
-    await this.#remember(p, device, ip);
+    this.#claimOwed(p);
     const pending = p.pending;
     p.pending = [];
     await this.#put(p);
@@ -153,6 +144,7 @@ export class Hub extends DurableObject {
     if (!account?.hash || (await hashPassword(String(password ?? ''), account.salt)) !== account.hash) return fail('UID 或密码不对');
     const guest = await this.#byToken(token);
     if (guest && !guest.hash && guest.pid !== account.pid) await this.#absorb(account, guest, token);
+    this.#claimOwed(account);
     const pending = account.pending;
     account.pending = [];
     await this.#put(account);
@@ -168,7 +160,6 @@ export class Hub extends DurableObject {
     account.pending.push(...guest.pending);
     for (const [ref, until] of Object.entries(guest.temp)) account.temp[ref] = Math.max(account.temp[ref] ?? 0, until);
     account.invites += guest.invites;
-    account.invitees.push(...guest.invitees);
     account.invitedBy ||= guest.invitedBy === account.pid ? '' : guest.invitedBy;
     if (guest.inviteCode) await this.store.put(`i:${guest.inviteCode}`, account.pid); // 游客时发出去的码继续有效
     account.total += guest.total;
@@ -238,30 +229,23 @@ export class Hub extends DurableObject {
     return { ent: await this.#ent(p) };
   }
 
-  // 填写好友邀请码：每个账号终身一次；允许两人互填；同一设备/网络刷自己一律拒绝
-  async bindInvite(token, input, device, ip) {
+  // 填写好友邀请码：只禁止填自己的，每个账号终身一次(允许两人互填；同一网络/设备不拦)
+  async bindInvite(token, input, ip) {
     const p = await this.#byToken(token);
     if (!p) return fail('会话已失效，请刷新页面');
     if (p.invitedBy) return fail('已经填写过邀请码');
-    if (this.#limited(`bind:${ip}`, 20, 600e3)) return fail('尝试次数过多，请稍后再试');
-    if (!DEVICE.test(device ?? '')) return fail('无法识别设备，请刷新页面');
+    if (this.#limited(`bind:${ip}`, 60, 600e3)) return fail('尝试次数过多，请稍后再试'); // 只防穷举邀请码
     const code = String(input ?? '').trim().toUpperCase();
     const host = await this.#load(await this.store.get(`i:${code}`));
     if (!host) return fail('邀请码不存在');
     if (host.pid === p.pid) return fail('不能填自己的邀请码');
-    await this.#remember(p, device, ip);
-    if (host.ip === p.ip || p.devices.some((d) => host.devices.includes(d))) return fail('同一设备或网络不能互相邀请');
-    if (await this.store.get(`bound:${device}`)) return fail('这台设备已经填写过邀请码');
-    if (host.invitees.some((x) => x.device === device || x.ip === p.ip)) return fail('同一设备或网络只能为好友助力一次');
 
     p.invitedBy = host.pid;
     const pending = [...p.pending, { kind: 'invitee', refresh: INVITE.gift }];
     p.pending = [];
     host.invites += 1;
-    host.invitees = [...host.invitees, { device, ip: p.ip }].slice(-100);
     if (host.invites === INVITE.twinstar) host.pending.push({ kind: 'inviter', skin: true });
     else if (host.invites <= INVITE.cap) host.pending.push({ kind: 'inviter', refresh: INVITE.bonus });
-    await this.store.put(`bound:${device}`, p.pid);
     await this.#put(p);
     await this.#put(host);
     return { ent: await this.#ent(p), pending };
@@ -346,7 +330,27 @@ export class Hub extends DurableObject {
 
   /* ---------------------------------------------------------------- 大漂流 */
 
-  // list = [{ pid, top, champion }]，只含看完全场且达标的玩家；三档奖励每人每天各一次
+  // 开赛时在场的人先记一笔待领参与奖；正常结算会直接发，房间没能结算时到点后由本人下次访问领取
+  async driftEnroll(pids, readyAt) {
+    const day = serverDay();
+    for (const pid of pids) {
+      const p = await this.#load(pid);
+      if (!p || p.daily.drift === day) continue;
+      p.owed = { day, at: readyAt };
+      await this.#put(p);
+    }
+  }
+
+  #claimOwed(p) {
+    if (!p.owed || Date.now() < p.owed.at) return;
+    if (p.daily.drift !== p.owed.day) {
+      p.daily.drift = p.owed.day;
+      p.pending = [...p.pending, { kind: 'drift', finisher: true, top: false, champion: false }].slice(-30);
+    }
+    p.owed = null;
+  }
+
+  // list = [{ pid, top, champion }]，本局全部参赛者；三档奖励每人每天各一次
   async driftAward(list, champion) {
     const day = serverDay();
     const granted = {};
@@ -359,7 +363,11 @@ export class Hub extends DurableObject {
         champion: entry.champion && p.daily.champion !== day
       };
       granted[entry.pid] = got;
-      if (!got.finisher && !got.top && !got.champion) continue;
+      p.owed = null;
+      if (!got.finisher && !got.top && !got.champion) {
+        await this.#put(p);
+        continue;
+      }
       if (got.finisher) p.daily.drift = day;
       if (got.top) p.daily.top = day;
       if (got.champion) {
