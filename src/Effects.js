@@ -319,34 +319,45 @@ export class Effects {
     const oz = sin * side;
     const stage = duck.driftCharge >= DRIFT.charge3 ? 3 : duck.driftCharge >= DRIFT.charge2 ? 2 : duck.driftCharge >= DRIFT.charge ? 1 : 0;
     // 更宽的白色水花：扇面张得更开、数量翻倍
-    for (let i = 0; i < 5 * DRIFT.spray; i++) {
+    for (let i = 0; i < 8 * DRIFT.spray; i++) {
       const fan = Math.random();
       const speed = 2.5 + Math.random() * 4.5;
-      const dx = ox * (0.2 + fan * 1.5) - sin * (1.1 - fan * 0.8);
-      const dz = oz * (0.2 + fan * 1.5) - cos * (1.1 - fan * 0.8);
+      const dx = ox * (0.2 + fan * 2.2) - sin * (1.1 - fan * 0.8);
+      const dz = oz * (0.2 + fan * 2.2) - cos * (1.1 - fan * 0.8);
       this.#drop(
         duck.position.x - sin * 0.7, duck.waterY + 0.12, duck.position.z - cos * 0.7,
         dx * speed + sin * duck.vs * 0.55, 1.6 + Math.random() * 3.4, dz * speed + cos * duck.vs * 0.55,
         0.07 + Math.random() * 0.14, 0.3 + Math.random() * 0.35
       );
     }
-    // 第一段(0.8 s)：鸭尾蓝色火花；第二段(1.6 s)：橙红火焰
+    // 蓄力光环脉冲：水面上一圈向外扩散的发光环(一阶亮青 / 二阶紫 / 三阶金白)，频率随段位提高
+    if (stage > 0 && Math.random() < 0.035 + stage * 0.02) {
+      const ring = [null, ['#35e8ff', '#bff9ff'], ['#b455ff', '#ffd23f'], ['#ffd23f', '#fff6c2']][stage];
+      for (let k = 0; k < 14; k++) {
+        const a = (k / 14) * Math.PI * 2;
+        const v = 2.6 + stage * 0.8;
+        this.particles.emit(duck.position.x, duck.waterY + 0.18, duck.position.z, {
+          color: ring[k % 2], shape: SHAPE.glow, size: 0.42 + stage * 0.08, life: 0.4, vx: Math.cos(a) * v, vy: 0.2, vz: Math.sin(a) * v, grow: 0.4, alpha: 0.9
+        });
+      }
+    }
+    // 第一段：亮青火花；第二段：紫火 + 金光；第三段：紫金爆燃
     const tail = { x: duck.position.x - sin * 0.95 * duck.size * V, z: duck.position.z - cos * 0.95 * duck.size * V };
     if (stage === 1) {
       this.particles.emit(tail.x + rand(0.5), duck.position.y + 0.3 + Math.random() * 0.25, tail.z + rand(0.5), {
-        color: pick(['#35d8ff', '#6a8bff', '#dff8ff']), shape: pick([SHAPE.star, SHAPE.spark]), size: 0.3, life: 0.32, vy: 1.2, vx: sin * duck.vs * 0.6 + ox * 1.5, vz: cos * duck.vs * 0.6 + oz * 1.5, spin: 6
+        color: pick(['#35e8ff', '#7ff3ff', '#dff8ff']), shape: pick([SHAPE.star, SHAPE.spark, SHAPE.glow]), size: 0.42, life: 0.32, vy: 1.2, vx: sin * duck.vs * 0.6 + ox * 1.5, vz: cos * duck.vs * 0.6 + oz * 1.5, spin: 6
       });
     } else if (stage === 3) {
       // 第三段：紫火，火花更密更大
-      for (let k = 0; k < 3; k++) {
+      for (let k = 0; k < 4; k++) {
         this.particles.emit(tail.x + rand(0.6), duck.position.y + 0.25 + Math.random() * 0.35, tail.z + rand(0.6), {
-          color: pick(['#b455ff', '#7a3dff', '#ff7bf0', '#f3d9ff']), shape: pick([SHAPE.glow, SHAPE.spark, SHAPE.star]), size: 0.5 + Math.random() * 0.35, life: 0.38, vy: 2, vx: sin * duck.vs * 0.5 + ox * 2.4, vz: cos * duck.vs * 0.5 + oz * 2.4, grow: 0.6, spin: 5
+          color: pick(['#b455ff', '#ffd23f', '#ff7bf0', '#fff6c2']), shape: pick([SHAPE.glow, SHAPE.spark, SHAPE.star]), size: 0.5 + Math.random() * 0.35, life: 0.38, vy: 2, vx: sin * duck.vs * 0.5 + ox * 2.4, vz: cos * duck.vs * 0.5 + oz * 2.4, grow: 0.6, spin: 5
         });
       }
     } else if (stage === 2) {
-      for (let k = 0; k < 2; k++) {
+      for (let k = 0; k < 3; k++) {
         this.particles.emit(tail.x + rand(0.5), duck.position.y + 0.25 + Math.random() * 0.3, tail.z + rand(0.5), {
-          color: pick(['#ff3d1f', '#ff7a1f', '#ffc23a']), shape: pick([SHAPE.glow, SHAPE.spark]), size: 0.46 + Math.random() * 0.3, life: 0.34, vy: 1.8, vx: sin * duck.vs * 0.5 + ox * 2, vz: cos * duck.vs * 0.5 + oz * 2, grow: 0.6
+          color: pick(['#9b4dff', '#c77dff', '#ffd23f', '#fff0a0']), shape: pick([SHAPE.glow, SHAPE.spark]), size: 0.46 + Math.random() * 0.3, life: 0.34, vy: 1.8, vx: sin * duck.vs * 0.5 + ox * 2, vz: cos * duck.vs * 0.5 + oz * 2, grow: 0.6
         });
       }
     }

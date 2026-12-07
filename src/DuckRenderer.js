@@ -383,9 +383,11 @@ export class DuckRenderer {
       // 尾流：只跟航向走，不随打转旋转
       dummy.position.set(duck.position.x, 0, duck.position.z);
       dummy.rotation.set(0, duck.heading, 0);
-      dummy.scale.setScalar(duck.size * V);
+      // 漂移时尾迹条带更宽更长(横向 ×1.7、纵向 ×1.5)，强度提高
+      const dw = duck.drift ? 1.7 : 1;
+      dummy.scale.set(duck.size * V * dw, duck.size * V, duck.size * V * (duck.drift ? 1.5 : 1));
       dummy.updateMatrix();
-      const strength = menuFocus && duck.isPlayer ? 0.28 : THREE.MathUtils.clamp((duck.vs - 3) / 14, 0, 1) * (duck.turbo > 0 ? 1.5 : 0.8);
+      const strength = menuFocus && duck.isPlayer ? 0.28 : THREE.MathUtils.clamp((duck.vs - 3) / 14, 0, 1) * (duck.turbo > 0 || duck.drift ? 1.5 : 0.8);
       if (duck.lift < 0.4 && (duck.isPlayer || duck.position.distanceToSquared(camera.position) < WAKE_RANGE * WAKE_RANGE)) this.wakes.push(dummy.matrix, strength, duck.isPlayer && !menuFocus);
 
       dummy.position.copy(duck.position);

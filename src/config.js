@@ -268,7 +268,7 @@ export const RAMP = { halfS: 2.1, halfL: 1.7, air: 1.15, height: 2.6, leap: 1.35
 
 // 漂移三段蓄力：0.35 s 蓝火、0.85 s 橙火、1.4 s 紫火；松开后分别 +15%/0.8 s、+28%/1.3 s、+42%/1.8 s，加成随剩余时间线性衰减；
 // grip 同向抓地加成、residual 弯外残留离心力、guide 向弯心的引导力、hitCut 喷射中撞鸭子削掉的加成比例
-export const DRIFT = { charge: 0.35, charge2: 0.85, charge3: 1.4, boost: 0.8, boost2: 1.3, boost3: 1.8, multiplier: 1.15, multiplier2: 1.28, multiplier3: 1.42, grip: 1.3, residual: 0.1, guide: 0.25, hitCut: 0.6, lean: 0.44, steer: 7.4, damp: 5.5, maxSlip: 0.46, spray: 2 }; // steer 较旧版(11.5)降 35%；damp 平滑插值；maxSlip 最大侧滑角(弧度≈26°)
+export const DRIFT = { charge: 0.35, charge2: 0.85, charge3: 1.4, boost: 0.8, boost2: 1.3, boost3: 1.8, multiplier: 1.15, multiplier2: 1.28, multiplier3: 1.42, grip: 1.3, residual: 0.1, guide: 0.25, hitCut: 0.6, lean: 0.72, steer: 7.4, damp: 5.5, maxSlip: 0.46, spray: 2 }; // steer 较旧版(11.5)降 35%；damp 平滑插值；maxSlip 最大侧滑角(弧度≈26°)
 // 手感：普通转向在急弯里被削弱，高速时离心力把鸭子甩向弯外
 export const HANDLING = { steerSpeed: 8, bendCurve: 0.014, bendSteerLoss: 0.5, centrifugal: 0.55, outerSlow: 0.9, fenceSlow: 0.88, fenceSparkSpeed: 3.5 };
 // 移动端体感：5° 死区、倾角 >22° 且速度够时自动漂移、约 32° 打满转向

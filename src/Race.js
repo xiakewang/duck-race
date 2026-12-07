@@ -1466,7 +1466,7 @@ export class Race {
       p.y = duck.waterY - RACE.draft * duck.size * RACE.visualScale + duck.lift + Math.sin(time * 2.7 + duck.phase) * 0.035 * duck.size;
 
       // 漂移时车头明显甩向弯心
-      const turn = duck.drift ? duck.drift * 0.5 : clamp(duck.vl * 0.06, -0.45, 0.45);
+      const turn = duck.drift ? duck.drift * 0.88 : clamp(duck.vl * 0.06, -0.45, 0.45);
       duck.heading = damp(duck.headingOffset ?? 0, turn, 12, dt || 1);
       duck.headingOffset = duck.heading;
       duck.heading = heading - duck.headingOffset;

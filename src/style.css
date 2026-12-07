@@ -110,7 +110,7 @@ html[data-orient="portrait"]:not([data-orient-skip]) #portrait-guard {
 #lobby-ctl-mode[data-mode="touch"] { background: rgba(255, 247, 214, 0.88); border-color: #ffd43b; }
 
 /* 2. 右上角：每日全球大漂流倒计时胶囊 */
-#lobby-tr { position: absolute; top: var(--top); right: var(--right); z-index: 15; }
+#lobby-tr { position: absolute; top: var(--top); right: calc(var(--right) + 44px); z-index: 15; }
 #daily-pill {
   display: inline-flex; align-items: center; gap: 8px; padding: 7px 13px; border-radius: 999px;
   color: #fff; border: 1.5px solid rgba(255, 230, 140, 0.72);
@@ -557,3 +557,9 @@ body.clean-ui #slime { display: none !important; }
 @media (max-height: 520px) { #mode-picker button { padding: 5px 9px; font-size: 12px; } }
 .item.slot.cooling::after { display: block; border-radius: inherit; }
 .item.slot em { font-size: 18px; }
+
+/* 背景音乐开关：右上角常驻(大厅与对局) */
+#bgm-btn { position: fixed; top: var(--top); right: var(--right); z-index: 45; width: 34px; height: 34px; border-radius: 50%; font-size: 16px; line-height: 1; display: grid; place-items: center; padding: 0; }
+#bgm-btn[aria-pressed="false"] { background: rgba(255, 232, 236, 0.88); color: #c92a49; opacity: 0.85; text-decoration: line-through; }
+#status { right: calc(var(--right) + 44px); }
+body.clean-ui #bgm-btn { display: none !important; }

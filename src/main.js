@@ -7,6 +7,7 @@ import { Extras } from './UiExtras.js';
 import { TouchControls } from './Controls.js';
 import { dailyStatus, register, loadEntries, awardFor, cloudEnabled } from './Daily.js';
 import { REWARDS } from './Diy.js';
+import { setBgmLevel, isBgmMuted, toggleBgm } from './bgm.js';
 import { sadTrombone, ding, isMuted, toggleMute, clickSfx } from './sfx.js';
 import { QUIPS, randomNick } from './names.js';
 import { ItemBoxes } from './ItemBoxes.js';
@@ -319,11 +320,17 @@ async function boot() {
   const updateAxis = () => {
     race.input.axis = Math.sign([...held].reduce((sum, code) => sum + STEER_KEYS[code], 0));
   };
+  // 左/右 Shift 通用：按 code、key 判断，并用 shiftKey 校正(部分键盘/输入法下 code 不一致)
+  const isShift = (e) => e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.key === 'Shift';
   addEventListener('keydown', (e) => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) return; // 正在输入
-    if (e.code.startsWith('Shift')) {
-      shiftHeld = true;
+    // 任意按键都以 shiftKey 校正漂移状态：即使漏掉 Shift 自身的 keydown(如右 Shift 与方向键组合)也能触发
+    if (isShift(e) || e.shiftKey !== shiftHeld) {
+      shiftHeld = isShift(e) ? true : e.shiftKey;
       updateDrift();
+    }
+    if (isShift(e)) {
+      // 已处理
     } else if (STEER_KEYS[e.code]) {
       if (mode !== 'menu') e.preventDefault();
       held.add(e.code);
@@ -334,8 +341,9 @@ async function boot() {
     }
   });
   addEventListener('keyup', (e) => {
-    if (e.code.startsWith('Shift')) {
-      shiftHeld = false;
+    if (isShift(e)) {
+      // 左右 Shift 同时按着时，松开其中一个另一个仍有效：以 shiftKey 为准
+      shiftHeld = Boolean(e.shiftKey);
       updateDrift();
     } else if (STEER_KEYS[e.code]) {
       held.delete(e.code);
@@ -850,8 +858,8 @@ async function boot() {
       case 'miniBoost':
         effects.burst(event.duck);
         if (event.duck === player) {
-          rig.shake(0.3);
-          ui.toast(event.level === 3 ? '💜 紫火爆发！' : event.level === 2 ? '🔥 橙火喷射！' : '出弯小喷！');
+          rig.shake(0.3 + 0.12 * event.level);
+          ui.toast(event.level === 3 ? '💜 紫金爆发！' : event.level === 2 ? '💜 紫火喷射！' : '🩵 青火小喷！');
         }
         break;
       case 'driftBreak':
@@ -1008,7 +1016,7 @@ async function boot() {
     const racing = mode === 'race';
     updateTags();
     ui.slime(racing ? Math.min(1, p.slimeK * 1.4) : 0);
-    ui.speed(racing ? Math.max((p.boostMul - 1.18) / 0.45, p.kick * 0.9, race.river.floodK * 0.7) : 0);
+    ui.speed(racing ? Math.max((p.boostMul - 1.18) / 0.45, p.kick * 1.25, race.river.floodK * 0.7) : 0);
     if (!racing || !p.drift) {
       ui.driftArc(null);
       return;
@@ -1138,6 +1146,14 @@ async function boot() {
   progress(100, '出发！');
   window.__loadDone?.();
   ui.setMuted(isMuted());
+  const bgmBtn = document.getElementById('bgm-btn');
+  const syncBgmBtn = () => bgmBtn.setAttribute('aria-pressed', String(!isBgmMuted()));
+  bgmBtn.addEventListener('click', () => {
+    toggleBgm();
+    syncBgmBtn();
+    ui.toast(isBgmMuted() ? '背景音乐：关闭' : '背景音乐：开启');
+  });
+  syncBgmBtn();
   ui.setMode(mode);
   ui.update(race);
   rig.update(race.player, mode, 0, 0, true);
@@ -1167,6 +1183,9 @@ async function boot() {
     }
 
     controls.update(dt, mode === 'race' && !auto());
+    // BGM 律动：大厅轻松，倒计时/比赛提速，冲刺 / 巨鸭 / 氮气时再加一档
+    const hero = race.player;
+    setBgmLevel(mode === 'menu' || mode === 'finished' ? 0 : mode === 'race' && (hero.giant > 0 || hero.nitro > 0 || hero.boostMul > 1.5 || RACE.finishS - hero.s < RACE.sprintBanner) ? 2 : 1);
 
     // 固定步长模拟，弹簧与碰撞在低帧率下也稳定。快进 = 每帧多跑几步(步长不变，不会穿模)；
     // 单帧模拟预算有限：几百只鸭 20x 时跑不满就按预算降速，不拖垮渲染帧率

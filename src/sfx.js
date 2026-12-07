@@ -33,6 +33,11 @@ function unlock() {
 }
 for (const type of GESTURES) addEventListener(type, unlock, { capture: true, passive: true });
 
+// 供 BGM 使用：只有用户手势后、且未全局静音时才给出 AudioContext
+export function getAudioContext() {
+  return gestured && !muted ? ctx : null;
+}
+
 function audio() {
   if (muted || !gestured) return null;
   try {
