@@ -1,7 +1,7 @@
 import { gfx } from './gfx.js';
 import * as THREE from 'three';
 import './style.css';
-import { PLAYER, SKILLS, ITEMS, MONSTER, RACE, COURSE, COURSES, DAILY, setCourse, applyUrlOverrides } from './config.js';
+import { PLAYER, SKILLS, ITEMS, MONSTER, RACE, COURSE, COURSES, DAILY, GAME, CLASSIC, isClassic, setCourse, applyUrlOverrides } from './config.js';
 import { seedRandom } from './rng.js';
 import { Extras } from './UiExtras.js';
 import { TouchControls } from './Controls.js';
@@ -153,10 +153,16 @@ const ui = new UI({
     startNature();
   },
   onCount(n) {
-    if (mode === 'menu') applyCourse(COURSE.key, n);
+    if (mode === 'menu' && !isClassic()) applyCourse(COURSE.key, n);
+  },
+  onGameMode(key) {
+    if (mode !== 'menu' || race.daily) return;
+    GAME.mode = key;
+    applyCourse(COURSE.key, key === 'classic' ? CLASSIC.duckCount : CLASSIC.brawlCount);
   },
   onRestart() {
     ui.clearInk();
+    resetFeed();
     const wasDaily = Boolean(race.daily);
     if (wasDaily) leaveDaily();
     PLAYER.nature = false;
@@ -598,19 +604,18 @@ function cutTo(duck) {
   rig.update(duck, 'race', time, 0, true);
 }
 
-// 顶部播报：涉及玩家的必播；其余(自动场里的路人)限频，免得刷屏
-let lastAnnounce = -99;
-function announce(text, involved, always = false) {
-  const mine = involved.includes(race.player);
-  if (!mine && (!always || race.elapsed - lastAnnounce < 4)) return;
-  lastAnnounce = race.elapsed;
-  ui.victim(text, !mine);
+// 顶部播报(白名单)：同屏只有 1 条，且 3.5 秒冷却；冷却期内的非关键消息直接丢弃、不堆积。
+// 只放行：水怪事件、高反差名场面(前后排互换 / 巨鸭连撞 ≥3 / 宿敌反杀)、与玩家本人直接相关的关键事件。AI 之间的日常琐碎一律不播。
+const FEED_COOLDOWN = 3500;
+let lastFeed = -1e9;
+function feed(text, { gossip = false, critical = false } = {}) {
+  const now = performance.now();
+  if (!critical && now - lastFeed < FEED_COOLDOWN) return false;
+  lastFeed = now;
+  ui.victim(text, gossip);
+  return true;
 }
-
-function gossip(text, duck) {
-  ui.victim(`🍉 ${text}`, true);
-  if (duck) cutTo(duck);
-}
+const resetFeed = () => (lastFeed = -1e9);
 
 function pickDuckAt(x, y) {
   pointer.set((x / innerWidth) * 2 - 1, -(y / innerHeight) * 2 + 1);
@@ -689,6 +694,10 @@ function handle(event) {
       // 手里没道具时才会抽到新的
       if (event.duck.isPlayer && player.itemRoll > 0.3) ui.rollItem(player.item);
       break;
+    case 'skillGrant':
+      // 经典竞速的定时盲盒：玩家技能槽轮盘滚动后停在新技能上
+      if (event.duck === player) ui.rollItem(player.item);
+      break;
     case 'itemReplace':
       ui.toast(`🔁 ${ITEMS[event.from].label} 已被新道具替换`);
       break;
@@ -708,7 +717,7 @@ function handle(event) {
         setTimeout(() => ui.inkSplat(), 380);
         ui.toast('🦑 被墨汁糊脸啦！');
       } else if (event.from === player) ui.toast(`🦑 墨汁命中 ${hit.length} 只鸭！`);
-      announce(`🦑 ${event.from.name} 墨汁炸场，糊了 ${hit.length} 只鸭的脸！`, [event.from, ...hit]);
+      if (hit.includes(player)) feed(`🦑 ${event.from.name} 墨汁炸场，糊了你的脸！`, { critical: true });
       break;
     }
     case 'inkMiss':
@@ -718,24 +727,27 @@ function handle(event) {
       effects.quake(event.from.position, event.radius);
       if (near(event.from)) rig.shake(event.from === player ? 0.85 : 0.45);
       if (event.from === player) ui.toast(event.hits ? `🌀 震飞 ${event.hits} 只鸭！` : '🌀 周围没有鸭');
-      if (event.hits) announce(`🌪️ ${event.from.name} 卷飞了 ${event.hits} 只鸭！`, [event.from], event.hits >= 3);
       break;
     case 'bombThrow':
       effects.splash(event.target.position, 18, 1);
       if (event.target === player) {
         ui.toast('💣 炸弹粘到你头上了！快撞别的鸭子传出去！');
+        feed('💣 炸弹粘到你头上了！快撞别的鸭子传出去！', { critical: true });
         rig.shake(0.4);
       } else if (event.from === player) ui.toast(`💣 炸弹粘到 ${event.target.name} 头上！`);
       break;
     case 'bombPass':
       effects.splash(event.to.position, 14, 0.9);
-      if (event.to === player) ui.toast('💣 炸弹传给你了！');
+      if (event.to === player) {
+        ui.toast('💣 炸弹传给你了！');
+        feed(`💣 ${event.from.name} 把炸弹传染给你了！`, { critical: true });
+      }
       else if (event.from === player) ui.toast('💣 炸弹传出去啦！');
       break;
     case 'bombBlast':
       effects.shockwave(event.position, { radius: event.radius, color: '#ff8a3d', amount: 90 });
       rig.shake(near(event.duck) ? (event.duck === player ? 0.9 : 0.5) : 0);
-      announce(`💣 ${event.duck.name} 头顶炸弹引爆，炸飞了周围 ${event.hits} 只鸭子！`, [event.duck, event.from], true);
+      if (event.duck === player || event.from === player) feed(`💣 ${event.duck.name} 头顶炸弹引爆，炸飞了周围 ${event.hits} 只鸭子！`, { critical: true });
       break;
     case 'freeze':
       effects.shockwave(event.from.position, { radius: event.radius, color: '#9fe8ff', amount: 40 });
@@ -758,11 +770,13 @@ function handle(event) {
       ui.toast(`${ITEMS[event.key].label}：前方没有目标…`);
       break;
     case 'bowling':
-      ui.victim(`🎳 ${event.duck.name} 巨鸭保龄球连撞 ${event.count} 只！`);
-      if (!auto() || event.count >= 3) cutTo(event.duck);
+      if (event.count >= 3) {
+        feed(`🎳 ${event.duck.name} 巨鸭保龄球连撞 ${event.count} 只！`, { critical: event.duck === player });
+        cutTo(event.duck);
+      }
       break;
     case 'revenge':
-      announce(`⚔️ 【${event.a.name}】一雪前耻，把宿敌【${event.b.name}】狠狠收拾了！`, [event.a, event.b], true);
+      feed(`⚔️ 【${event.a.name}】一雪前耻，把宿敌【${event.b.name}】狠狠收拾了！`, { critical: event.a === player || event.b === player });
       break;
     case 'riverEvent':
       ui.eventBanner(event.text, event.kind);
@@ -797,7 +811,6 @@ function handle(event) {
         effects.zap(event.from, event.targets);
         for (const t of event.targets) effects.shockwave(t.position, { radius: 4, color: '#fff27a', amount: 14 });
       }
-      if (event.targets.length >= 2) announce(`🌩️ ${event.from.name} 电麻了 ${event.targets.length} 只鸭！`, [event.from, ...event.targets]);
       if (event.targets.includes(player)) {
         rig.shake(0.5);
         ui.toast('被电麻了！');
@@ -825,7 +838,10 @@ function handle(event) {
       effects.shockwave(event.a.position, { radius: 6, color: '#ffd23f', amount: 24 });
       effects.shockwave(event.b.position, { radius: 6, color: '#c77dff', amount: 24 });
       if (event.a === player || event.b === player) rig.shake(0.35);
-      announce(`🔄 ${event.a.name} 与第 ${event.b.rank} 名 ${event.b.name} 互换位置！`, [event.a, event.b], event.b.rank <= 3);
+      // 前后排大跨度互换(或玩家参与)才播
+      if (event.a === player || event.b === player || Math.abs(event.a.rank - event.b.rank) >= 6) {
+        feed(`🔄 ${event.a.name} 与第 ${event.b.rank} 名 ${event.b.name} 互换位置！`, { critical: event.a === player || event.b === player });
+      }
       if (event.a === player || event.b === player) ui.toast(event.a === player ? '🔄 乾坤换位！' : `🔄 ${event.a.name} 盯上你了！`);
       break;
     case 'swapDone':
@@ -847,10 +863,15 @@ function handle(event) {
       if (event.ducks.includes(player)) ui.toast('被水怪抓住啦！');
       if (event.count >= MONSTER.mass) {
         // 一锅端：顶部横幅 + 高光特写(导播视角下镜头切过去)
-        ui.victim(`🍉 触手一锅端，一次性甩飞了 ${event.count} 只鸭子！`, true);
+        feed(`🍉 触手一锅端，一次性甩飞了 ${event.count} 只鸭子！`, { gossip: true, critical: true });
         sadTrombone();
         cutTo(event.duck);
-      } else if (auto()) gossip(`${event.duck.name} 被深渊触手卷走，当场表演凌空飞鸭！`, event.duck);
+      } else if (event.ducks.includes(player)) {
+        feed('🐙 你被深渊触手卷走，凌空飞鸭！', { gossip: true, critical: true });
+      } else if (auto()) {
+        feed(`🍉 ${event.duck.name} 被深渊触手卷走，当场表演凌空飞鸭！`, { gossip: true });
+        cutTo(event.duck);
+      }
       break;
     case 'monsterThrow':
       // 甩出去的瞬间每只鸭起一团水花(只给镜头附近的)
@@ -865,13 +886,13 @@ function handle(event) {
       effects.splash(event.duck.position, 22, 1.2);
       break;
     case 'victim':
-      ui.victim(`【天选大冤种】${event.duck.name} 发动乾坤换位，从第 ${event.from} 名反向逆袭至第 ${event.to} 名！`);
+      feed(`【天选大冤种】${event.duck.name} 发动乾坤换位，从第 ${event.from} 名反向逆袭至第 ${event.to} 名！`, { critical: event.duck === player });
       sadTrombone();
       cutTo(event.duck);
       break;
     case 'lastOvertake':
       if (auto()) {
-        gossip(`终点前 100 米！${event.duck.name} 反超 ${event.from.name} 抢下第 1 名！`, event.duck);
+        cutTo(event.duck);
         ding();
       }
       break;

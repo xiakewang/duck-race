@@ -1,7 +1,7 @@
 // 比赛逻辑(纯模拟，不碰渲染)：水流、涌浪、追赶、操控与漂移、机关、水怪与水柱、道具、碰撞打转、CP 羁绊、排名
 import { random, seedRandom, unseedRandom } from './rng.js';
 import * as THREE from 'three';
-import { MONSTER, RACE, COURSE, PLAYER, SKINS, SKILLS, SPIN, ITEMS, DRIFT, HANDLING, COUPLE, RUBBER_BAND, SWAP, RAMP, AI_SKIN_WEIGHTS, AI_FINISH_WEIGHTS, AI_ACCESSORY_CHANCE, ACCESSORIES, MODEL_OPTIONS } from './config.js';
+import { MONSTER, RACE, COURSE, PLAYER, SKINS, SKILLS, SPIN, ITEMS, DRIFT, HANDLING, COUPLE, RUBBER_BAND, SWAP, RAMP, AI_SKIN_WEIGHTS, AI_FINISH_WEIGHTS, AI_ACCESSORY_CHANCE, ACCESSORIES, MODEL_OPTIONS, CLASSIC, isClassic } from './config.js';
 import { JellySpring } from './Spring.js';
 import { getWaveHeight, surgeAt } from './Track.js';
 import { randomNames } from './names.js';
@@ -50,6 +50,11 @@ export class Race {
     return this.focus ?? this.player;
   }
 
+  // 经典竞速：无河面道具箱，改为定时盲盒技能(每日全服赛保持原规则)
+  get classic() {
+    return isClassic() && !this.daily;
+  }
+
   // 自动放技能：纯自然/全服赛里所有鸭，手动模式里只有开了托管的玩家
   #auto(duck) {
     return this.nature || Boolean(this.daily) || (duck.isPlayer && this.autoItems);
@@ -85,6 +90,7 @@ export class Race {
     this.partner = null;
     this.linked = false;
     Object.assign(this.input, { axis: 0, target: null, drift: false, swipe: 0 });
+    this.skillTimer = CLASSIC.skillInterval; // 距下次盲盒技能刷新的秒数
     this.#buildBoxes();
 
     const count = RACE.duckCount;
@@ -453,6 +459,7 @@ export class Race {
   #buildBoxes() {
     this.boxes = [];
     this.cooling = []; // 正在重生的箱子
+    if (this.classic) return;
     const R = RACE.finishS - RACE.startS;
     for (let s = RACE.startS + 75; s < RACE.finishS - 60;) {
       const k = COURSE.ultra ? 0 : (s - RACE.startS) / R;
@@ -486,6 +493,7 @@ export class Race {
     this.track.updateZones(time);
     if (this.running) {
       this.elapsed += dt;
+      this.#classicSkills(dt);
       for (const key in this.cooldowns) this.cooldowns[key] = Math.max(0, this.cooldowns[key] - dt);
       this.#aiTurbo(dt);
       this.#rubberBand(dt);
@@ -1032,6 +1040,21 @@ export class Race {
     }
   }
 
+  // 经典竞速：每隔 skillInterval 秒，为所有「手里没技能」的鸭子随机刷新 1 个技能
+  #classicSkills(dt) {
+    if (!this.classic) return;
+    this.skillTimer -= dt;
+    if (this.skillTimer > 0) return;
+    this.skillTimer += CLASSIC.skillInterval;
+    for (const duck of this.ducks) {
+      if (duck.finishRank || duck.captive || duck.item) continue;
+      duck.item = this.#rollItem(duck);
+      duck.itemRoll = ROULETTE;
+      duck.itemTimer = this.#auto(duck) ? 0.5 + random() : 0.6 + random() * 2.4;
+      if (duck.isPlayer) this.events.push({ type: 'skillGrant', duck });
+    }
+  }
+
   // 名次越靠后，乾坤换位 / 巨无霸 / 全屏墨汁的权重越高；领跑者更常拿到肥皂和冲击波
   #rollItem(duck) {
     const behind = (duck.rank - 1) / (this.ducks.length - 1);
@@ -1049,6 +1072,11 @@ export class Race {
       hook: 0.6 + 0.5 * behind,
       swap: SWAP.weight + SWAP.rankBonus * behind
     };
+    // 经典竞速：排名靠后时略微提高「巨无霸」与「位置互换」的权重
+    if (this.classic) {
+      weights.giant *= 1 + CLASSIC.giantBonus * behind;
+      weights.swap *= 1 + CLASSIC.swapBonus * behind;
+    }
     // 自动场：前 3 名约 10% 开出乾坤换位(并会和后排互换)，其余名次按原权重
     if (auto && duck.rank <= 3) {
       delete weights.swap;

@@ -50,18 +50,80 @@ function makeLabel(duck) {
   const special = duck.isPlayer || duck.isPartner;
   const sprite = canvasSprite(width, 52, (ctx) => {
     ctx.font = FONT;
-    ctx.fillStyle = duck.isPlayer ? '#ffcf1f' : duck.isPartner ? '#ff5fa2' : 'rgba(12,28,48,0.62)';
-    ctx.beginPath();
-    ctx.roundRect(0, 0, width, 52, 26);
-    ctx.fill();
-    ctx.fillStyle = duck.isPlayer ? '#3a2600' : '#ffffff';
+    if (duck.isPlayer) {
+      // 主角专属名牌：深色底 + 亮金描边胶囊 + 高亮文字，对比度最高
+      ctx.fillStyle = '#14233a';
+      ctx.beginPath();
+      ctx.roundRect(0, 0, width, 52, 26);
+      ctx.fill();
+      ctx.strokeStyle = '#ffd21f';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.roundRect(3, 3, width - 6, 46, 23);
+      ctx.stroke();
+      ctx.fillStyle = '#fff6c2';
+    } else {
+      ctx.fillStyle = duck.isPartner ? '#ff5fa2' : 'rgba(12,28,48,0.34)';
+      ctx.beginPath();
+      ctx.roundRect(0, 0, width, 52, 26);
+      ctx.fill();
+      ctx.fillStyle = duck.isPartner ? '#ffffff' : 'rgba(255,255,255,0.72)';
+    }
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(duck.name, width / 2, 28);
-  }, { depthTest: !special, order: special ? 20 : 10 });
-  const h = special ? 0.42 : 0.34;
+  }, { depthTest: !special, order: duck.isPlayer ? 31 : special ? 20 : 10 });
+  // 路人(前 3 名 / 宿敌)只留极淡小字
+  if (!special) sprite.material.opacity = 0.55;
+  const h = duck.isPlayer ? 0.46 : duck.isPartner ? 0.42 : 0.26;
   sprite.userData = { size: new THREE.Vector2((h * width) / 52, h), name: duck.name, partner: duck.isPartner };
   return sprite;
+}
+
+// 主角头顶高亮倒三角 ▼
+function makeArrow() {
+  const sprite = canvasSprite(96, 96, (ctx) => {
+    ctx.beginPath();
+    ctx.moveTo(10, 16);
+    ctx.lineTo(86, 16);
+    ctx.lineTo(48, 82);
+    ctx.closePath();
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 10;
+    ctx.strokeStyle = '#14233a';
+    ctx.stroke();
+    ctx.fillStyle = '#ffd21f';
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#fff6c2';
+    ctx.stroke();
+  }, { depthTest: false, order: 32 });
+  sprite.userData.size = 0.5;
+  return sprite;
+}
+
+// 主角脚底水面光环：亮金 + 青色双环，柔光渐变，呼吸缩放
+function makeHeroRing(color, inner) {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  const g = ctx.createRadialGradient(128, 128, 128 * inner, 128, 128, 126);
+  g.addColorStop(0, 'rgba(255,255,255,0)');
+  g.addColorStop(0.55, color);
+  g.addColorStop(0.7, '#ffffff');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 256, 256);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  const mesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial({ map: texture, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false, fog: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
+  );
+  mesh.renderOrder = 3;
+  mesh.visible = false;
+  mesh.frustumCulled = false;
+  return mesh;
 }
 
 // 吐槽气泡：白底圆角框 + 小尾巴
@@ -141,6 +203,11 @@ export class DuckRenderer {
       scene.add(group);
       return group;
     });
+
+    this.ringGold = makeHeroRing('#ffc400', 0.52);
+    this.ringCyan = makeHeroRing('#27e6d6', 0.4);
+    this.arrow = makeArrow();
+    this.scene.add(this.ringGold, this.ringCyan, this.arrow);
 
     this.labels = [];
     this.bubbleCache = new Map(); // 文案 → 闲置精灵
@@ -236,6 +303,36 @@ export class DuckRenderer {
     }
   }
 
+  // 主角三重视觉锚点：脚底呼吸光环 + 头顶跳动 ▼ + 专属名牌(后两者 depthTest:false，被巨鸭/鸭群遮挡也看得见)
+  #updateHeroMarks(player, label, camera, time, menuFocus) {
+    const on = Boolean(player && !menuFocus);
+    this.ringGold.visible = this.ringCyan.visible = on;
+    this.arrow.visible = Boolean(on && label);
+    if (!on) return;
+    const size = player.size * V;
+    const breathe = 0.5 + 0.5 * Math.sin(time * 3.2);
+    const y = (Number.isFinite(player.waterY) ? player.waterY : 0) + 0.1;
+    this.ringGold.position.set(player.position.x, y, player.position.z);
+    this.ringCyan.position.set(player.position.x, y + 0.01, player.position.z);
+    const rg = (3.0 + 0.5 * breathe) * size;
+    const rc = (2.3 + 0.5 * (1 - breathe)) * size;
+    this.ringGold.scale.set(rg, 1, rg);
+    this.ringCyan.scale.set(rc, 1, rc);
+    this.ringGold.material.opacity = 0.65 + 0.3 * breathe;
+    this.ringCyan.material.opacity = 0.55 + 0.35 * (1 - breathe);
+    this.ringGold.rotation.y = time * 0.6;
+    this.ringCyan.rotation.y = -time * 0.9;
+    if (!label) return;
+    // 名牌与箭头：随距离缩放，保持屏幕上大小稳定
+    const dist = camera.position.distanceTo(label.position);
+    const k = THREE.MathUtils.clamp(dist / 12, 0.6, 1.6);
+    label.scale.set(label.userData.size.x * k, label.userData.size.y * k, 1);
+    const bounce = Math.sin(time * 7) * 0.14 * k;
+    const a = this.arrow.userData.size * k;
+    this.arrow.scale.set(a, a, 1);
+    this.arrow.position.set(label.position.x, label.position.y + label.userData.size.y * k * 0.5 + a * 0.5 + 0.08 + bounce, label.position.z);
+  }
+
   // 高模名额给玩家和离镜头最近的几只；已是高模的略占优势，避免来回闪换
   #pickHeroes(camera) {
     for (const item of this.visible) {
@@ -278,6 +375,7 @@ export class DuckRenderer {
     };
 
     let heroIndex = 0;
+    let heroLabel = null;
     this.nearby.length = 0;
     const player = ducks.find((d) => d.isPlayer);
 
@@ -340,13 +438,10 @@ export class DuckRenderer {
         }
       }
 
-      const closeSq = duck.position.distanceToSquared(camera.position);
       // 手机：只给玩家、前 3 名、玩家 45 m 内的鸭子建昵称牌，其余一律不建、不更新
-      const top3 = gfx.mobile && duck.rank <= 3;
-      if (!(duck.isPlayer || duck.isPartner)) {
-        if (gfx.mobile && !top3 && duck.position.distanceToSquared(player.position) > 45 * 45) continue;
-        if (!top3 && closeSq > LABEL_RANGE * LABEL_RANGE * 1.2) continue; // 远处不做昵称牌
-      }
+      // 路人 AI 一律不显示昵称：只保留前 3 名与宿敌的极淡小字，免得满屏文字遮挡
+      const top3 = duck.rank <= 3 || duck.id === player.nemesisId;
+      if (!(duck.isPlayer || duck.isPartner) && !top3) continue;
       let label = this.labels[duck.id];
       if (!label) {
         label = this.labels[duck.id] = makeLabel(duck);
@@ -365,6 +460,7 @@ export class DuckRenderer {
       label.scale.set(label.userData.size.x * shrink, label.userData.size.y * shrink, 1);
       if (duck.isPlayer || duck.isPartner) {
         label.visible = !menuFocus;
+        if (duck.isPlayer) heroLabel = label;
       } else if (!menuFocus && duck.s > player.s - 3 && duck.position.distanceToSquared(player.position) > 6) {
         // 贴着玩家的鸭不显示昵称，免得盖住自己
         const d = camera.position.distanceToSquared(duck.position);
@@ -373,6 +469,7 @@ export class DuckRenderer {
       }
     }
 
+    this.#updateHeroMarks(player, heroLabel, camera, time, menuFocus);
     for (; heroIndex < HERO_SLOTS; heroIndex++) this.heroes[heroIndex].visible = false;
     this.nearby.sort((a, b) => a.d - b.d);
     for (let i = 0; i < Math.min(LABEL_LIMIT, this.nearby.length); i++) this.nearby[i].label.visible = true;

@@ -1,5 +1,5 @@
 // DOM 界面层
-import { DUCK_COUNTS, SKINS, SKIN_GROUPS, FINISHES, ACCESSORIES, MODEL_OPTIONS, ITEMS, PLAYER, SKILLS, RACE, DRIFT, COURSES, COURSE } from './config.js';
+import { CLASSIC, GAME, isClassic, DUCK_COUNTS, SKINS, SKIN_GROUPS, FINISHES, ACCESSORIES, MODEL_OPTIONS, ITEMS, PLAYER, SKILLS, RACE, DRIFT, COURSES, COURSE } from './config.js';
 import { Scroller } from './Scroller.js';
 
 const $ = (id) => document.getElementById(id);
@@ -8,7 +8,7 @@ const STAMPS_OWNED = 5; // 占位数据
 const pickKeys = (dictionary, keys) => Object.fromEntries(keys.map((k) => [k, dictionary[k]]));
 
 export class UI {
-  constructor({ onCount, onStart, onNatureStart, onRestart, onTurbo, onShock, onItem, onDrift, onLookChange, onName, onRandomName, onCourse, onDrawerToggle, onMuteToggle }) {
+  constructor({ onCount, onStart, onNatureStart, onRestart, onTurbo, onShock, onItem, onDrift, onLookChange, onName, onRandomName, onCourse, onDrawerToggle, onMuteToggle, onGameMode }) {
     this.onDrawerToggle = onDrawerToggle;
     this.drawerOpen = false;
     this.scrollers = [];
@@ -30,6 +30,15 @@ export class UI {
     $('stamps').addEventListener('click', () => this.toast('7色集邮即将开放'));
 
     this.#buildMenu(onLookChange, onName, onCourse, onCount);
+    this.modeButtons = [...document.querySelectorAll('[data-game-mode]')];
+    for (const button of this.modeButtons) {
+      button.addEventListener('click', () => {
+        if (GAME.mode === button.dataset.gameMode) return;
+        onGameMode?.(button.dataset.gameMode);
+        this.syncGameMode();
+      });
+    }
+    this.syncGameMode();
     $('start-btn').addEventListener('click', onStart);
     $('nature-start-btn').addEventListener('click', () => onNatureStart?.());
     $('again-btn').addEventListener('click', onRestart);
@@ -184,6 +193,7 @@ export class UI {
     };
     for (const tab of tabs) tab.addEventListener('click', () => show(tab.dataset.tab));
     refresh();
+    this.refreshMenu = refresh;
     const skin = SKINS[PLAYER.skin];
     show(skin.couple ? 'couple' : skin.special ? 'special' : 'normal');
 
@@ -191,6 +201,13 @@ export class UI {
     input.value = PLAYER.name === '我' ? '' : PLAYER.name;
     input.addEventListener('input', () => onName(input.value));
     input.addEventListener('keydown', (e) => e.code === 'Enter' && input.blur());
+  }
+
+  // 模式胶囊选中态；经典竞速固定 20 只，数量选择仅大乱斗可用
+  syncGameMode() {
+    for (const button of this.modeButtons) button.setAttribute('aria-pressed', String(button.dataset.gameMode === GAME.mode));
+    this.refreshMenu?.();
+    $('count-picker').closest('.picker').classList.toggle('muted', isClassic());
   }
 
   syncScrollers() {
@@ -256,8 +273,20 @@ export class UI {
       button.querySelector('em').textContent = left > 0 ? `${Math.ceil(left)}s` : '';
     }
     if (!this.roulette) this.#showItem(p.item);
+    this.#updateSkillTimer(race);
     $('drift-btn').disabled = Boolean(p.finishRank);
     this.#updateCast();
+  }
+
+  // 经典竞速：技能槽为空时显示「下一个盲盒技能」倒计时
+  #updateSkillTimer(race) {
+    const button = this.skillButtons.item;
+    const waiting = race.classic && race.running && !(race.player.item || race.player.finishRank) && !this.roulette;
+    button.classList.toggle('cooling', waiting);
+    if (waiting) button.style.setProperty('--cd', Math.max(0, race.skillTimer) / CLASSIC.skillInterval);
+    const em = button.querySelector('em');
+    const text = waiting ? `${Math.max(1, Math.ceil(race.skillTimer))}s` : '';
+    if (em.textContent !== text) em.textContent = text;
   }
 
   // 移动端单键：优先放手里的道具，其次涡轮冲刺，最后震波

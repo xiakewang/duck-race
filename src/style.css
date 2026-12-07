@@ -543,3 +543,11 @@ body.clean-ui #hud, body.clean-ui #director, body.clean-ui #victim, body.clean-u
 body.clean-ui #event-banner, body.clean-ui .wtag { display: none !important; }
 
 body.clean-ui #slime { display: none !important; }
+
+/* 大厅模式选择 + 技能槽盲盒倒计时 */
+#mode-picker { display: flex; gap: 6px; padding: 4px; border-radius: 16px; background: rgba(255, 255, 255, 0.62); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border: 1.5px solid rgba(255, 255, 255, 0.9); box-shadow: 0 6px 18px rgba(15, 52, 92, 0.16); }
+#mode-picker button { padding: 7px 12px; border-radius: 12px; font-size: 13px; font-weight: 800; color: var(--ink); background: transparent; white-space: nowrap; }
+#mode-picker button[aria-pressed="true"] { background: var(--yellow); box-shadow: 0 3px 0 #d99b00; }
+@media (max-height: 520px) { #mode-picker button { padding: 5px 9px; font-size: 12px; } }
+.item.slot.cooling::after { display: block; border-radius: inherit; }
+.item.slot em { font-size: 18px; }

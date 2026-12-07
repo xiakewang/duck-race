@@ -364,6 +364,17 @@ export const DAILY = { times: ['13:00'], course: 'daily', rosterSize: 80, namePo
 // 赛道分段(占全程比例)：起跑宽阔段 → 连续 S 弯漂移段 → 深渊激流段 → 冲刺直道
 export const SEGMENTS = [0, 0.2, 0.55, 0.85, 1];
 export const COURSE = { key: 'standard', ultra: false };
+// 游戏模式：classic「经典竞速」(默认，20 只、水怪减半、定时盲盒技能) / brawl「百鸭大乱斗」(高密度、高频水怪、河面道具箱)
+export const GAME = { mode: 'classic' };
+export const CLASSIC = {
+  duckCount: 20,       // 玩家 + 19 只 AI
+  brawlCount: 80,      // 大乱斗默认数量
+  monsterSpacing: 2,   // 水怪巢穴间距倍率(2 = 出现频率约减半)
+  skillInterval: 7,    // 每隔多少秒为所有鸭子刷新 1 个技能
+  giantBonus: 0.55,    // 排名靠后时「巨无霸」权重额外倍率(按名次线性)
+  swapBonus: 0.7       // 排名靠后时「位置互换」权重额外倍率
+};
+export const isClassic = () => GAME.mode === 'classic';
 // 自然漂流的鸭子数量上限与可选档位(超长赛程可到 500 只)
 export const DUCK_MAX = 500;
 export const DUCK_COUNTS = [80, 150, 300, 500];
@@ -402,12 +413,13 @@ export function setCourse(key, count = RACE.duckCount) {
   MONSTER.lairEvery = 0;
   GEYSER.every = 0;
   // 巢穴铺满起跑段之后到冲刺段之前，平均每 ~200 m 一个(dense 赛程更密)
-  const lairs = Math.max(3, Math.round((L * 0.78) / (MONSTER.density * (course.dense ? 0.9 : 1))));
+  const thin = isClassic() && !course.dense ? CLASSIC.monsterSpacing : 1; // 经典竞速：水怪频率约减半(每日全服赛不变)
+  const lairs = Math.max(3, Math.round((L * 0.78) / (MONSTER.density * (course.dense ? 0.9 : 1) * thin)));
   MONSTER.lairs = Array.from({ length: lairs }, (_, i) => 0.1 + (0.76 * (i + 0.5)) / lairs);
   GEYSER.count = [Math.max(3, Math.round(L / 480)), Math.min(GEYSER.max, Math.max(4, Math.round(L / 400)))];
   return course;
 }
-setCourse('standard');
+setCourse('standard', isClassic() ? CLASSIC.duckCount : CLASSIC.brawlCount);
 
 export const SKILLS = {
   turbo: { cooldown: 6, duration: 2.2, multiplier: 1.7 },
@@ -422,6 +434,7 @@ export function applyUrlOverrides() {
   if (Object.hasOwn(FINISHES, q.get('finish') ?? '')) PLAYER.finish = q.get('finish');
   if (Object.hasOwn(SKINS, q.get('skin') ?? '')) PLAYER.skin = q.get('skin');
   if (q.has('acc')) PLAYER.accessories = q.get('acc').split(',').filter((a) => Object.hasOwn(ACCESSORIES, a));
-  if (Object.hasOwn(COURSES, q.get('course') ?? '')) setCourse(q.get('course'));
+  if (q.get('mode') === 'brawl' || q.get('mode') === 'classic') GAME.mode = q.get('mode');
+  if (Object.hasOwn(COURSES, q.get('course') ?? '')) setCourse(q.get('course'), isClassic() ? CLASSIC.duckCount : CLASSIC.brawlCount);
   if (q.get('sign')) SIGN.text = q.get('sign').slice(0, 24);
 }

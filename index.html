@@ -85,7 +85,7 @@
       </button>
       <div class="items">
         <button id="item-btn" class="item slot" type="button" aria-label="使用道具(E)" disabled>
-          <span class="icon" id="item-icon">?</span><span class="label" id="item-label">道具</span><kbd>E</kbd>
+          <span class="icon" id="item-icon">?</span><span class="label" id="item-label">道具</span><kbd>E</kbd><em></em>
         </button>
         <button id="shock-btn" class="item shock" type="button" aria-label="水浪震波(Q)">
           <span class="icon">💦</span><span class="label">震波</span><kbd>Q</kbd><em></em>
@@ -184,6 +184,10 @@
 
     <!-- 4. 右下角：大号开始漂流主按钮 + 换装/DIY工坊 & 纯自然观赛次级按钮 -->
     <div id="lobby-br" class="menu-only">
+      <div id="mode-picker" role="radiogroup" aria-label="游戏模式">
+        <button type="button" data-game-mode="classic" aria-pressed="true" title="20 只鸭 · 每 7 秒定时盲盒技能 · 水怪减半">🏁 经典竞速</button>
+        <button type="button" data-game-mode="brawl" aria-pressed="false" title="高密度人机 · 高频水怪 · 河面道具箱">💥 百鸭大乱斗</button>
+      </div>
       <div class="lobby-sub-actions">
         <button id="workshop-btn" class="glass-btn sub-btn" type="button" aria-expanded="false" aria-controls="workshop-drawer">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
