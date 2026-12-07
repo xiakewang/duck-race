@@ -8,7 +8,7 @@ import {
   state, owns, canUseDiy, onProfileChange, checkinStatus, checkin, dailyList, claimDaily, achievementList, claimAchievement,
   openColorBox, useColorTicket, useRefreshTicket, hasClaimable, colorCount, lockedColors
 } from './profile.js';
-import { net, api, login, logout, setPassword, knownPassword, suggestPassword, redeem, pickSkin, bindInvite, refreshSession } from './net/api.js';
+import { net, api, connect, login, logout, setPassword, knownPassword, suggestPassword, redeem, pickSkin, bindInvite, refreshSession } from './net/api.js';
 import { t } from './i18n/locales.ts';
 import { RANKED, MILESTONES, HALL, TEMP_HOURS, DRIFT_REWARD, dailyReward } from './net/rank.js';
 import { NET } from './net/sim.js';
@@ -104,7 +104,9 @@ export class Meta {
   refresh() {
     $('task-dot').hidden = !hasClaimable();
     $('account-label').textContent = `${state.ent.hall ? '🏅' : ''}${state.ent.nickname || t('游客')}`;
-    if (!FORM_VIEWS.includes(this.view) && !(this.view === 'tasks' && this.taskTab === 'invite')) this.render();
+    // 填表中的页面不重画，免得清掉输入；还在等连接的名片除外
+    const redraw = this.view === 'account' ? this.waiting && net.online : !FORM_VIEWS.includes(this.view) && !(this.view === 'tasks' && this.taskTab === 'invite');
+    if (redraw) this.render();
     this.actions.changed();
   }
 
@@ -322,7 +324,11 @@ export class Meta {
   view_account() {
     const { ent } = state;
     const known = knownPassword();
-    if (!net.online) return ['👤 个人名片', [h('p.note.warn', {}, '当前连不上联机服务器，账号功能暂时不可用。')]];
+    this.waiting = !net.online;
+    if (this.waiting) {
+      connect().then((ok) => !ok && this.actions.toast('连不上联机服务器(单机玩法照常)'));
+      return ['👤 个人名片', [h('p.note.warn', {}, '正在连接账号服务器，连上后这里会自动显示。')]];
+    }
 
     const name = h('input', { value: ent.nickname, maxLength: 8, autocomplete: 'off' });
     const pass = h('input', { placeholder: '密码(至少 4 位)', type: 'password', maxLength: 64, autocomplete: 'new-password' });

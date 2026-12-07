@@ -80,13 +80,21 @@ function adopt(result) {
   for (const reward of result.pending ?? []) net.notices.push(...applyReward(reward));
 }
 
-export async function connect() {
+// 首连可能要好几秒：同时发起的调用共用一次，避免重复建账号
+let connecting = null;
+export function connect() {
+  connecting ??= handshake().finally(() => (connecting = null));
+  return connecting;
+}
+
+async function handshake() {
   try {
     const health = await api('health');
     if (!health.ok) return false;
     net.country = health.country ?? '';
-    adopt(await session());
-    net.online = true;
+    const result = await session();
+    net.online = true; // 先置位：adopt 触发的界面刷新要能看到已联网
+    adopt(result);
   } catch {
     net.online = false;
   }
