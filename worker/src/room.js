@@ -1,11 +1,12 @@
 // 一个房间 = 一场比赛。玩法由房间名决定(见 sim.roomMode)：大漂流 / 真人匹配自动倒计时，好友房房主发车。服务器权威模拟，零人机。
 import { DurableObject } from 'cloudflare:workers';
-import { ITEMS } from '../../src/config.js';
+import { ITEMS, RACE } from '../../src/config.js';
 import { RANKED, DRIFT_REWARD, pointsFor, multiplierOf, nextOpening } from '../../src/net/rank.js';
-import { NET, createBody, stepBody, useTurbo, buildBoxes, buildLairs, lairStrikes, grab, finishS, roomMode, rulesOf, rollOnlineItem, wander } from '../../src/net/sim.js';
+import { NET, createBody, stepBody, useTurbo, buildBoxes, buildLairs, lairStrikes, grab, finishS, roomMode, rulesOf, rollOnlineItem, wander, halfAt, hittable, canSlip, grow, slipOn, zapped, bumpedBy } from '../../src/net/sim.js';
 import { writeNear, writeFar, encodeSnap, flagsOf, sanitizeLook, cleanName, SKIN_KEYS, NEAR_SIZE, FAR_SIZE, FAR } from '../../src/net/protocol.js';
 
 const TICK = 100;
+const SOAP_BUCKET = 4;
 const snapEvery = (n) => (n <= 100 ? 100 : n <= 500 ? 200 : n <= 2000 ? 300 : 600);
 const farEvery = (n) => (n <= 500 ? 1000 : n <= 2000 ? 2000 : 3000);
 export const clampDistance = (d) => Math.min(10000, Math.max(500, Math.round(Number(d) || 3000)));
@@ -290,7 +291,7 @@ export class RaceRoom extends DurableObject {
       for (const q of near) {
         const d = q.body;
         const dist = Math.hypot(d.s - p.body.s, d.l - p.body.l);
-        if (q === p || d.finished || d.shield > 0 || dist > radius) continue;
+        if (q === p || !hittable(d) || dist > radius) continue;
         d.vl += (Math.sign(d.l - p.body.l) || (Math.random() < 0.5 ? -1 : 1)) * push * 0.8;
         d.vs *= 0.55;
         d.boost = d.turbo = d.nitro = d.drift = d.driftT = 0;
@@ -303,10 +304,82 @@ export class RaceRoom extends DurableObject {
       let targets = this.order.slice(Math.max(0, p.i - 8), p.i).reverse().filter(ok).slice(0, 3);
       if (!targets.length) targets = this.order.slice(p.i + 1, p.i + 8).filter(ok).slice(0, 3);
       for (const q of targets) {
-        q.body.slow = Math.max(q.body.slow, 0.8);
+        if (q.body.giant <= 0) q.body.slow = Math.max(q.body.slow, 0.8);
         this.#send(q.ws, { t: 'ink', by: p.name });
       }
       this.#send(p.ws, { t: 'inkfx', targets: targets.map((q) => q.pid) });
+    } else if (key === 'giant') {
+      grow(p.body);
+      fx({ t: 'fx', k: 'giant', pid: p.pid });
+    } else if (key === 'soap') {
+      this.#dropSoap(p);
+    } else if (key === 'zap') {
+      // 电击：身前最近的 3 只
+      const { targets: max, range } = ITEMS.zap;
+      const targets = this.order.slice(Math.max(0, p.i - 30), p.i)
+        .filter((q) => q !== p && hittable(q.body) && q.body.s > p.body.s && q.body.s - p.body.s < range)
+        .sort((a, b) => a.body.s - b.body.s)
+        .slice(0, max);
+      for (const q of targets) zapped(q.body);
+      const text = JSON.stringify({ t: 'fx', k: 'zap', pid: p.pid, targets: targets.map((q) => q.pid) });
+      for (const q of new Set([p, ...near, ...targets])) this.#send(q.ws, text);
+    }
+  }
+
+  // 能看见这块肥皂的人：小房间发全员，大场只发给它身后会路过的那一批
+  #soapAudience(p) {
+    return this.order.length <= 100 ? this.order : this.order.slice(Math.max(0, p.i - 5), p.i + NET.near);
+  }
+
+  // 肥皂丢在身后 4.5 米，按里程分桶，人再多也只查脚下几块
+  #dropSoap(p) {
+    const half = halfAt(p.body.s, this.distance) - 0.8;
+    const soap = { id: ++this.soapSeq, s: p.body.s - 4.5, l: Math.max(-half, Math.min(half, p.body.l)), at: this.simTime, owner: p.pid };
+    const key = Math.floor(soap.s / SOAP_BUCKET);
+    if (!this.soaps.has(key)) this.soaps.set(key, []);
+    this.soaps.get(key).push(soap);
+    const text = JSON.stringify({ t: 'fx', k: 'soap', pid: p.pid, id: soap.id, s: soap.s, l: soap.l });
+    for (const q of new Set([p, ...this.#soapAudience(p)])) this.#send(q.ws, text);
+  }
+
+  // from → 当前里程之间扫过的肥皂(高速时一步能跨过好几米)
+  #stepOnSoap(p, from) {
+    const d = p.body;
+    const reach = 0.55 + RACE.duckRadius;
+    for (let key = Math.floor((from - reach) / SOAP_BUCKET); key <= Math.floor((d.s + reach) / SOAP_BUCKET); key++) {
+      const list = this.soaps.get(key);
+      if (!list) continue;
+      for (let i = list.length - 1; i >= 0; i--) {
+        const soap = list[i];
+        const age = this.simTime - soap.at;
+        if (age > ITEMS.soap.life) {
+          list.splice(i, 1);
+          continue;
+        }
+        if (age < 0.5 || (soap.owner === p.pid && age < 2) || !canSlip(d)) continue;
+        if (soap.s < from - reach || soap.s > d.s + reach || Math.abs(d.l - soap.l) > reach) continue;
+        list.splice(i, 1);
+        slipOn(d);
+        const text = JSON.stringify({ t: 'fx', k: 'soapHit', pid: p.pid, id: soap.id });
+        for (const q of new Set([p, ...this.#soapAudience(p)])) this.#send(q.ws, text);
+      }
+    }
+  }
+
+  // 巨无霸撞飞身边的鸭：和大乱斗弹开一样只看名次相邻的几只
+  #trample() {
+    const reach = RACE.duckRadius * (ITEMS.giant.scale + 1);
+    for (const p of this.order) {
+      const a = p.body;
+      if (a.giant <= 0 || a.finished) continue;
+      for (let k = Math.max(0, p.i - 8); k < Math.min(this.order.length, p.i + 9); k++) {
+        const q = this.order[k];
+        const b = q.body;
+        if (q === p || !hittable(b) || b.bumped > 0 || Math.hypot(a.s - b.s, a.l - b.l) > reach) continue;
+        const side = Math.sign(b.l - a.l) || (Math.random() < 0.5 ? -1 : 1);
+        bumpedBy(b, side);
+        this.#send(q.ws, { t: 'bump', side });
+      }
     }
   }
 
@@ -320,6 +393,8 @@ export class RaceRoom extends DurableObject {
     this.startAt = now + NET.countdown * 1000;
     this.simTime = 0;
     this.lastTick = this.startAt;
+    this.soaps = new Map();
+    this.soapSeq = 0;
     // 随机排位，最多 30 排(万人时同排重叠，反正没有碰撞)
     const list = [...this.players.values()];
     for (let i = list.length - 1; i > 0; i--) {
@@ -363,6 +438,7 @@ export class RaceRoom extends DurableObject {
     const crossed = [];
     for (const p of this.players.values()) {
       const d = p.body;
+      const from = d.s;
       if (rules.auto) {
         stepBody(d, { steer: wander(p.pid, this.simTime), drift: false }, dt, this.distance);
       } else {
@@ -377,6 +453,7 @@ export class RaceRoom extends DurableObject {
           p.itemAt = this.simTime + 0.4;
         }
       }
+      if (this.soaps.size) this.#stepOnSoap(p, from);
       // 大漂流：道具到手、冲刺冷却好，立即自动释放
       if (rules.auto && !d.finished) {
         if (p.item && this.simTime >= p.itemAt) this.#useItem(p);
@@ -385,6 +462,7 @@ export class RaceRoom extends DurableObject {
       if (!d.finished && d.s >= finish) crossed.push(p);
     }
     if (rules.brawl) this.#bump();
+    this.#trample();
     for (const lair of this.lairs) {
       if (!lairStrikes(lair, t0, this.simTime)) continue;
       for (const p of this.players.values()) if (grab(p.body, lair)) this.#send(p.ws, { t: 'grab' });

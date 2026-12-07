@@ -760,6 +760,9 @@ async function boot() {
       raceHit = true;
       trackStat('tentacle');
     },
+    hit() {
+      raceHit = true;
+    },
     async onResult(m) {
       const { mode: kind, rules, distance, pid } = session;
       race.running = false;

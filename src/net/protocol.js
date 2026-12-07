@@ -4,7 +4,7 @@ import { TRAILS, entitled } from '../catalog.js';
 
 export const SNAP = 1;
 export const FAR = 2;
-export const ITEM_CODES = [null, 'ink', 'nitro', 'shockwave', 'shield'];
+export const ITEM_CODES = [null, 'ink', 'nitro', 'shockwave', 'shield', 'giant', 'soap', 'zap'];
 export const FLAG = { left: 1, right: 2, asleep: 4, boost: 8, spin: 16, finished: 32, nitro: 64, turbo: 128 };
 export const SKIN_KEYS = Object.keys(SKINS);
 

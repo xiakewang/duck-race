@@ -19,7 +19,7 @@ svg { display: inline-block; flex-shrink: 0; max-width: 100%; vertical-align: mi
 #loading .load-card { width: min(320px, 86vw); display: flex; flex-direction: column; align-items: center; gap: 10px; }
 #loading-pct { font-size: 28px; font-weight: 900; color: #17324d; font-variant-numeric: tabular-nums; }
 #loading-bar { width: 100%; height: 10px; border-radius: 6px; background: rgba(255, 255, 255, 0.7); overflow: hidden; }
-#loading-bar i { display: block; height: 100%; width: 0; border-radius: 6px; background: linear-gradient(90deg, #ffd21f, #ff9a2e); transition: width 0.2s ease; }
+#loading-bar i { display: block; height: 100%; width: 0; border-radius: 6px; background: linear-gradient(90deg, #ffd21f, #ff9a2e); }
 #loading-error { max-width: 100%; margin: 4px 0 0; padding: 10px 12px; border-radius: 10px; background: rgba(255, 255, 255, 0.85); color: #c92a49; font-size: 12px; font-weight: 700; text-align: left; white-space: pre-wrap; word-break: break-all; }
 #loading.failed #loading-bar i { background: #e03131; }
 #loading { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; padding: 24px; text-align: center; font-size: 18px; font-weight: 800; background: #a9e1ff; }
@@ -418,24 +418,29 @@ body[data-nature="1"] .touch-only { display: none !important; }
 
 /* 墨汁弹 */
 #ink { position: fixed; inset: 0; pointer-events: none; overflow: hidden; z-index: 5; }
+#ink.splash { animation: ink-fade 1.5s linear forwards; }
+/* 前 1.1 秒满浓度，最后 0.4 秒整层平滑消散 */
+@keyframes ink-fade {
+  0%, 73.333% { opacity: 1; animation-timing-function: ease-in-out; }
+  100% { opacity: 0; }
+}
 #ink i {
   position: absolute; left: var(--px); top: var(--py); width: var(--s); height: calc(var(--s) * var(--sq)); margin: calc(var(--s) / -2) 0 0 calc(var(--s) / -2);
   border-radius: var(--br); transform: rotate(var(--r)) scale(0); opacity: 0;
-  background: radial-gradient(closest-side, rgba(30, 24, 42, 0.93), rgba(6, 4, 12, 0.84) 46%, rgba(6, 4, 12, 0.5) 74%, rgba(6, 4, 12, 0.1));
-  animation: ink 1.7s cubic-bezier(0.2, 0.7, 0.3, 1) forwards; will-change: transform, opacity;
+  background: radial-gradient(circle at 42% 38%, rgba(30, 24, 42, 0.97), rgba(6, 4, 12, 0.95) 66%, rgba(6, 4, 12, 0.88));
+  animation: ink 1.4s cubic-bezier(0.2, 0.7, 0.3, 1) forwards; will-change: transform, opacity;
 }
 /* 下滴的墨线：随墨团一起慢慢拉长 */
 #ink i.drip::after {
   content: ""; position: absolute; left: 38%; top: 60%; width: 11%; height: 70%; border-radius: 0 0 60% 60%;
-  background: linear-gradient(rgba(6, 4, 12, 0.7), rgba(6, 4, 12, 0.35)); transform-origin: top; transform: scaleY(0.15);
-  animation: ink-drip 1.7s ease-in forwards;
+  background: linear-gradient(rgba(6, 4, 12, 0.95), rgba(6, 4, 12, 0.9)); transform-origin: top; transform: scaleY(0.15);
+  animation: ink-drip 1.4s ease-in forwards;
 }
 @keyframes ink {
   0% { transform: rotate(var(--r)) scale(0.2); opacity: 0; }
-  6% { transform: rotate(var(--r)) scale(1.12); opacity: 1; }
-  10% { transform: rotate(var(--r)) scale(1); opacity: 1; }
-  65% { transform: translateY(calc(var(--drop) * 0.6)) rotate(var(--r)) scaleY(1.08); opacity: 1; }
-  100% { transform: translateY(var(--drop)) rotate(var(--r)) scaleY(1.18); opacity: 0; }
+  8% { transform: rotate(var(--r)) scale(1.12); opacity: 1; }
+  15% { transform: rotate(var(--r)) scale(1); opacity: 1; }
+  100% { transform: translateY(var(--drop)) rotate(var(--r)) scaleY(1.14); opacity: 1; }
 }
 @keyframes ink-drip { to { transform: scaleY(1.5); } }
 /* 水怪紫色残留区黏液减速提示 */

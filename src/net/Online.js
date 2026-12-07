@@ -6,7 +6,7 @@ import { state } from '../profile.js';
 import { makeDuck } from '../Race.js';
 import { api, wsUrl, deviceId } from './api.js';
 import { decode, FLAG, SNAP } from './protocol.js';
-import { NET, createBody, stepBody, useTurbo, buildBoxes, buildLairs, lairState, lairStrikes, finishS, halfAt, roomMode, rulesOf, wander } from './sim.js';
+import { NET, createBody, stepBody, useTurbo, buildBoxes, buildLairs, lairState, lairStrikes, finishS, halfAt, roomMode, rulesOf, wander, grow, slipOn, zapped, bumpedBy } from './sim.js';
 import { separate } from './separate.js';
 
 const SLOTS = NET.near + 1; // id 0 是自己，1~60 给对手复用
@@ -20,7 +20,7 @@ function nearestColor(hex) {
 }
 
 export class Online {
-  // hooks: onWelcome / onLobby / onStart / onResult / onClosed(reason) / onFar(ducks) / toast / ink(by) / grab
+  // hooks: onWelcome / onLobby / onStart / onResult / onClosed(reason) / onFar(ducks) / toast / ink(by) / grab / hit
   constructor({ race, room, look, name, hooks }) {
     this.race = race;
     this.room = room;
@@ -128,12 +128,24 @@ export class Online {
     } else if (m.t === 'top') {
       this.leader = m.names[0]?.[0] ?? 0;
       this.race.leaders = m.names.map(([pid, name]) => ({ name, isPlayer: pid === this.pid }));
+    } else if (m.t === 'bump') {
+      bumpedBy(this.body, m.side);
+      this.race.player.spring.trigger(3.4);
+      this.race.events.push({ type: 'crash', position: this.race.player.position.clone(), player: true });
+      this.hooks.hit();
     } else if (m.t === 'fx') {
-      const duck = m.pid === this.pid ? this.race.player : this.others.get(m.pid);
+      const duck = this.#duckOf(m.pid);
+      if (m.k === 'soap') return this.#addSoap(m, duck);
+      if (m.k === 'soapHit') return this.#soapHit(m.id, duck);
+      if (m.k === 'zap') return this.#zap(duck, m.targets);
       if (!duck) return;
       if (m.k === 'shield') {
         duck.shield = ITEMS.shield.duration;
         if (duck === this.race.player) this.body.shield = ITEMS.shield.duration;
+      } else if (m.k === 'giant') {
+        duck.giant = ITEMS.giant.duration;
+        if (duck === this.race.player) grow(this.body);
+        this.race.quip(duck, 'giant');
       } else if (m.k === 'shockwave') this.race.events.push({ type: 'shockwave', from: duck, radius: ITEMS.shockwave.radius });
     } else if (m.t === 'ink') {
       this.hooks.ink(m.by);
@@ -154,6 +166,48 @@ export class Online {
       this.close();
       this.hooks.onClosed(moved ? 'moved' : m.m);
     }
+  }
+
+  #duckOf(pid) {
+    return pid === this.pid ? this.race.player : this.others.get(pid);
+  }
+
+  #addSoap({ id, s, l }, owner) {
+    const { track } = this.race;
+    const to = track.toWorld(s, l);
+    this.race.soaps.push({ id, s, l, age: 0, from: (owner?.position ?? to).clone(), to, position: (owner?.position ?? to).clone() });
+  }
+
+  #soapHit(id, duck) {
+    const { race } = this;
+    const i = race.soaps.findIndex((x) => x.id === id);
+    if (i >= 0) race.soaps.splice(i, 1);
+    if (!duck) return;
+    const me = duck === race.player;
+    if (me) {
+      slipOn(this.body);
+      this.hooks.hit();
+    }
+    duck.spring.trigger(4);
+    race.face(duck, 'cry', ITEMS.soap.face);
+    race.quip(duck, 'soap');
+    race.events.push({ type: 'crash', position: duck.position.clone(), player: me });
+  }
+
+  #zap(from, pids) {
+    const { race } = this;
+    const targets = pids.map((pid) => this.#duckOf(pid)).filter(Boolean);
+    for (const duck of targets) {
+      if (duck === race.player) {
+        zapped(this.body);
+        this.hooks.hit();
+      }
+      duck.spring.trigger(3.5);
+      race.face(duck, 'derpy', ITEMS.zap.duration);
+      race.quip(duck, 'zap');
+    }
+    if (from) race.events.push({ type: 'zap', from, targets });
+    if (from === race.player && !pids.length) this.hooks.toast('附近没有目标…');
   }
 
   #dress(duck, name, look) {
@@ -257,6 +311,10 @@ export class Online {
       this.body.vs += 9;
     } else if (key === 'shield') {
       this.body.shield = this.race.player.shield = ITEMS.shield.duration;
+    } else if (key === 'giant') {
+      grow(this.body);
+      this.race.player.giant = this.body.giant;
+      this.race.quip(this.race.player, 'giant');
     } else if (key === 'shockwave') {
       this.race.events.push({ type: 'shockwave', from: this.race.player, radius: ITEMS.shockwave.radius });
     }
@@ -309,7 +367,7 @@ export class Online {
     Object.assign(player, {
       s: body.s, l: body.l, vs: racing ? body.vs : 0, vl: body.vl, drift: body.drift, driftCharge: body.driftT,
       boost: body.boost, boostMul: body.boostMul, turbo: body.turbo, nitro: body.nitro,
-      swirl: body.spin > 0 ? body.spin * 9 : 0, shield: body.shield, asleep: this.asleep && !auto
+      swirl: body.spin > 0 ? body.spin * 9 : 0, shield: body.shield, giant: body.giant, asleep: this.asleep && !auto
     });
     player.kick = Math.max(0, player.kick - dt * 3);
     race.cooldowns.turbo = body.turboCd;
@@ -333,14 +391,37 @@ export class Online {
       duck.swirl = t.flags & FLAG.spin ? duck.swirl + dt * 9 : 0;
       duck.asleep = Boolean(t.flags & FLAG.asleep);
       duck.shield = Math.max(0, (duck.shield ?? 0) - dt);
+      duck.giant = Math.max(0, duck.giant - dt);
     }
     // 近景鸭群(含自己)互相推开，避免模型叠在一起
     separate(race.ducks, dt, (s) => halfAt(s, this.distance) - RACE.duckRadius);
     for (const duck of race.ducks) {
       duck.spring.update(dt);
+      duck.size += ((duck.giant > 0 ? ITEMS.giant.scale : 1) - duck.size) * (1 - Math.exp(-7 * dt));
+      if (duck.faceT > 0 && (duck.faceT -= dt) <= 0) duck.faceModel = null;
       duck.finishRank = duck.isPlayer && body.finished ? duck.rank : 0;
     }
     this.#hazards(dt, racing);
+    this.#soaps(dt);
+  }
+
+  // 肥皂：抛出 0.5 秒落水，到时间消失；踩没踩中以服务器为准
+  #soaps(dt) {
+    const list = this.race.soaps;
+    for (let i = list.length - 1; i >= 0; i--) {
+      const soap = list[i];
+      const flying = soap.age < 0.5;
+      soap.age += dt;
+      if (soap.age < 0.5) {
+        const k = soap.age / 0.5;
+        soap.position.lerpVectors(soap.from, soap.to, k);
+        soap.position.y += 0.8 + Math.sin(k * Math.PI) * 2.4 - k * 0.6;
+      } else if (soap.age > ITEMS.soap.life) list.splice(i, 1);
+      else {
+        soap.position.copy(soap.to);
+        if (flying) this.race.events.push({ type: 'splash', position: soap.to.clone() });
+      }
+    }
   }
 
   // 触手与道具箱：按开赛时间推算画面，判定以服务器为准

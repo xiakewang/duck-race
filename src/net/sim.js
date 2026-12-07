@@ -1,6 +1,6 @@
 // 联机赛的确定性规则(纯函数，Worker 做权威模拟，客户端用同一份做本机预测)。
 // 一维赛道进度 s + 横向 l；无鸭间碰撞(万人同场没法两两算)。
-import { DRIFT, HANDLING, RACE, SKILLS, ITEMS, MONSTER, BRAWL_COOLDOWN } from '../config.js';
+import { DRIFT, HANDLING, RACE, SKILLS, ITEMS, MONSTER, SPIN, BRAWL_COOLDOWN } from '../config.js';
 
 export const NET = {
   startS: 80,
@@ -44,7 +44,7 @@ export function rulesOf(mode) {
 export const wander = (pid, t) => Math.sin(t * 0.45 + pid * 2.399) * 0.2;
 
 // 道具箱开出的联机道具
-const ONLINE_ITEMS = [['ink', 0.3], ['shockwave', 0.25], ['shield', 0.2], ['nitro', 0.25]];
+const ONLINE_ITEMS = [['ink', 0.2], ['shockwave', 0.15], ['shield', 0.13], ['nitro', 0.17], ['giant', 0.1], ['soap', 0.13], ['zap', 0.12]];
 export function rollOnlineItem(random = Math.random) {
   let r = random();
   return ONLINE_ITEMS.find(([, weight]) => (r -= weight) < 0)?.[0] ?? 'nitro';
@@ -57,13 +57,13 @@ export function halfAt(s, distance) {
 }
 
 export const createBody = (s = NET.startS, l = 0) => ({
-  s, l, vs: 0, vl: 0, boost: 0, boostDur: 1, boostPower: 1, boostMul: 1, turbo: 0, turboCd: 0, nitro: 0, slow: 0, spin: 0, immune: 0, shield: 0,
+  s, l, vs: 0, vl: 0, boost: 0, boostDur: 1, boostPower: 1, boostMul: 1, turbo: 0, turboCd: 0, nitro: 0, slow: 0, spin: 0, immune: 0, shield: 0, giant: 0, slip: 0, bumped: 0,
   drift: 0, driftT: 0, finished: false
 });
 
 // input: { steer: -1..1, drift: bool }；asleep 时一律视为零输入。返回本步触发的漂移喷射段位(0 表示没有)
 export function stepBody(d, input, dt, distance, asleep = false) {
-  for (const key of ['boost', 'turbo', 'turboCd', 'nitro', 'slow', 'spin', 'immune', 'shield']) d[key] = Math.max(0, d[key] - dt);
+  for (const key of ['boost', 'turbo', 'turboCd', 'nitro', 'slow', 'spin', 'immune', 'shield', 'giant', 'slip', 'bumped']) d[key] = Math.max(0, d[key] - dt);
   const half = halfAt(d.s, distance) - RACE.duckRadius;
   const steer = asleep ? 0 : clamp(input.steer || 0, -1, 1);
   const drift = !asleep && Boolean(input.drift);
@@ -98,6 +98,7 @@ export function stepBody(d, input, dt, distance, asleep = false) {
   let want = 1;
   if (d.turbo > 0) want = SKILLS.turbo.multiplier;
   if (d.nitro > 0) want = Math.max(want, ITEMS.nitro.multiplier);
+  if (d.giant > 0) want = Math.max(want, ITEMS.giant.multiplier);
   if (d.boost > 0) want = Math.max(want, 1 + (d.boostPower - 1) * Math.min(1, d.boost / (d.boostDur || 1)));
   d.boostMul = damp(d.boostMul, want, want > d.boostMul ? 7 : 2.2, dt);
   target *= d.boostMul;
@@ -124,6 +125,37 @@ export function useTurbo(d, cooldown = SKILLS.turbo.cooldown) {
   d.turbo = SKILLS.turbo.duration;
   d.turboCd = cooldown;
   return true;
+}
+
+/* ---------------------------------------------------------------- 道具效果(服务器判定后，客户端对自己套用同一份) */
+
+// 护盾和巨无霸状态下不吃道具
+export const hittable = (d) => !d.finished && d.shield <= 0 && d.giant <= 0;
+export const canSlip = (d) => hittable(d) && d.nitro <= 0 && d.slip <= 0;
+
+export function grow(d) {
+  d.giant = ITEMS.giant.duration;
+  d.slow = d.spin = 0;
+}
+// 踩肥皂打滑
+export function slipOn(d) {
+  d.spin = ITEMS.soap.spin;
+  d.slow = ITEMS.soap.slow;
+  d.boost = d.turbo = d.drift = d.driftT = 0;
+  d.slip = ITEMS.soap.spin + SPIN.immunity;
+}
+export function zapped(d) {
+  d.slow = Math.max(d.slow, ITEMS.zap.duration);
+  d.boost = d.turbo = d.drift = d.driftT = 0;
+}
+// 被巨无霸撞飞：side 为弹开方向
+export function bumpedBy(d, side) {
+  d.vl += side * 14 * ITEMS.giant.fling;
+  d.vs *= 0.5;
+  d.boost = d.turbo = d.nitro = d.drift = d.driftT = 0;
+  d.spin = Math.max(d.spin, 0.9);
+  d.slow = Math.max(d.slow, 1);
+  d.bumped = 2;
 }
 
 /* ---------------------------------------------------------------- 机关(按距离与开赛时间确定) */
@@ -159,7 +191,7 @@ export function lairState(lair, t) {
 export const lairStrikes = (lair, t0, t1) => Math.floor((t1 + lair.phase - LAIR.warn) / LAIR.period) > Math.floor((t0 + lair.phase - LAIR.warn) / LAIR.period);
 
 export function grab(d, lair) {
-  if (d.finished || d.immune > 0 || d.shield > 0 || Math.hypot(d.s - lair.s, d.l - lair.l) > MONSTER.radiusS) return false;
+  if (d.finished || d.immune > 0 || d.shield > 0 || d.giant > 0 || Math.hypot(d.s - lair.s, d.l - lair.l) > MONSTER.radiusS) return false;
   d.s = Math.max(NET.startS, d.s - 18);
   d.vs = 0;
   d.boost = d.turbo = d.nitro = d.drift = d.driftT = 0;

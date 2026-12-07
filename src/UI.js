@@ -385,8 +385,8 @@ export class UI {
     const h = innerHeight;
     const cols = 5;
     const rows = 3;
-    const skip = new Set();
-    while (skip.size < 4) skip.add(Math.floor(Math.random() * cols * rows)); // 多留几道缝
+    // 只在左右两侧各留一道缝，画面中间全部糊住
+    const skip = new Set([0, cols - 1].map((c) => Math.floor(Math.random() * rows) * cols + c));
     const rand = (a, b) => a + Math.random() * (b - a);
     const add = (x, y, size, { drop, delay, squash = 1, drip = true }) => {
       const blob = document.createElement('i');
@@ -394,22 +394,23 @@ export class UI {
       blob.style.cssText = `--s:${size}px;--sq:${squash};--px:${x}px;--py:${y}px;--r:${rand(-40, 40)}deg;--drop:${drop}vh;--br:${[1, 2, 3, 4].map(() => Math.round(rand(38, 62)) + '%').join(' ')} / ${[1, 2, 3, 4].map(() => Math.round(rand(38, 62)) + '%').join(' ')};animation-delay:${delay}s`;
       layer.appendChild(blob);
     };
-    const base = Math.max(w / cols, h / rows) * 1.12;
+    const base = Math.max(w / cols, h / rows) * 1.35;
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
         if (skip.has(r * cols + c)) continue;
-        const x = (c + 0.5 + rand(-0.25, 0.25)) * (w / cols);
-        const y = (r + 0.5 + rand(-0.25, 0.25)) * (h / rows);
-        // 画面中央的墨团小一圈，别把赛道完全挡住
-        const centre = Math.min(1, Math.hypot(x / w - 0.5, y / h - 0.5) / 0.4);
-        add(x, y, base * rand(0.8, 1.1) * (0.6 + 0.4 * centre), { drop: rand(4, 9), delay: rand(0, 0.09) });
+        add((c + 0.5 + rand(-0.25, 0.25)) * (w / cols), (r + 0.5 + rand(-0.25, 0.25)) * (h / rows), base * rand(0.85, 1.2), { drop: rand(4, 9), delay: rand(0, 0.08) });
       }
     }
-    for (let i = 0; i < 18; i++) {
-      add(rand(0, w), rand(0, h), rand(16, 56), { drop: rand(5, 12), delay: rand(0, 0.1), squash: rand(0.6, 1.5), drip: false });
+    // 溅射飞沫：大小不一、略拉长的小墨点，散落在整个画面
+    for (let i = 0; i < 26; i++) {
+      add(rand(0, w), rand(0, h), rand(18, 70), { drop: rand(5, 12), delay: rand(0, 0.1), squash: rand(0.6, 1.5), drip: false });
     }
+    // 重新触发整层渐隐
+    layer.classList.remove('splash');
+    void layer.offsetWidth;
+    layer.classList.add('splash');
     clearTimeout(this.inkTimer);
-    this.inkTimer = setTimeout(() => layer.replaceChildren(), 1800);
+    this.inkTimer = setTimeout(() => layer.replaceChildren(), 1500);
   }
 
   // 踩进水怪紫色残留区：画面底部边缘一层柔和紫光(只在档位变化时写样式)
