@@ -363,21 +363,30 @@ export class Meta {
     const link = `${location.origin}${location.pathname}?${kind === 'private' ? `room=${code}` : 'join=global'}`;
     const copy = this.#button('📋 复制链接摇人', () => this.#copy(link), 'hot');
     const leave = this.#button('离开', handlers.leave);
-    const n = data?.n ?? 1;
+    // 线上连接要一两秒：首个房间状态到达前只显示连接中
+    if (!data) {
+      panel.replaceChildren(
+        h('h2', {}, kind === 'private' ? `👫 私密房 ${code}` : '🌍 每日全球大漂流'),
+        h('p', {}, '正在进入房间…'),
+        h('div.form-row', {}, leave)
+      );
+      return;
+    }
+    const n = data.n;
 
     if (kind === 'global') {
-      const left = data?.left;
+      const left = data.left;
       panel.replaceChildren(
         h('h2', {}, '🌍 热身水域 · 每日全球大漂流'),
         h('strong', {}, `已集结 ${n} 人`),
         h('p.count', {}, left === null || left === undefined ? '等待玩家加入…' : `${Math.ceil(left / 1000)} 秒后发车`),
-        h('p.note', {}, `${data?.distance ?? 4800} 米 · 全员真人，无人机`),
+        h('p.note', {}, `${data.distance} 米 · 全员真人，无人机`),
         h('div.form-row', {}, copy, leave)
       );
       return;
     }
 
-    const players = data?.players ?? [];
+    const players = data.players ?? [];
     const me = players.find((p) => p.pid === pid);
     const host = Boolean(me?.host);
     const pick = (values, value, suffix, key) => {
@@ -389,8 +398,8 @@ export class Meta {
     if (panel.contains(document.activeElement) && document.activeElement.tagName === 'SELECT') return;
     panel.replaceChildren(
       h('h2', {}, `👫 私密房 ${code}`),
-      h('p', {}, `${n}/${data?.max ?? '-'} 人`),
-      data && h('div.form-row', {}, pick([1000, 2000, 3000, 4800, 6000], data.distance, ' 米', 'distance'), pick([4, 8, 20, 50, 100], data.max, ' 人', 'max')),
+      h('p', {}, `${n}/${data.max} 人`),
+      h('div.form-row', {}, pick([1000, 2000, 3000, 4800, 6000], data.distance, ' 米', 'distance'), pick([4, 8, 20, 50, 100], data.max, ' 人', 'max')),
       h('ul.players', {}, players.slice(0, 30).map((p) => h('li', {}, swatchOf(`skin:${SKINS[p.skin] ? p.skin : 'classic'}`), h('span', {}, p.name), h('small', {}, p.host ? '房主' : p.ready ? '✅ 已准备' : '准备中')))),
       h('div.form-row', {},
         host
