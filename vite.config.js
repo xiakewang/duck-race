@@ -1,4 +1,5 @@
 import { defineConfig } from 'vite';
+import { existsSync } from 'node:fs';
 
 /**
  * 构建时将打包产出的 CSS 资源直接内联进 index.html，避免移动端弱网下出现无样式 HTML。
@@ -42,6 +43,8 @@ function inlineCssPlugin() {
 
 export default defineConfig({
   base: './',
+  // 构建时检测 public/bgm.mp3：存在才会在运行时去加载(不存在则不发任何请求，使用内置合成器)
+  define: { __HAS_BGM__: JSON.stringify(existsSync('public/bgm.mp3')) },
   plugins: [inlineCssPlugin()],
   // host: 允许手机通过局域网访问；allowedHosts: 允许内网穿透域名访问
   server: { host: true, allowedHosts: true },

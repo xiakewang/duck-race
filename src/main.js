@@ -1183,9 +1183,9 @@ async function boot() {
     }
 
     controls.update(dt, mode === 'race' && !auto());
-    // BGM 律动：大厅轻松，倒计时/比赛提速，冲刺 / 巨鸭 / 氮气时再加一档
+    // BGM：大厅收敛(滤高频)；进入比赛全开；漂移小喷 / 巨无霸 / 氮气时整体提速约 5%
     const hero = race.player;
-    setBgmLevel(mode === 'menu' || mode === 'finished' ? 0 : mode === 'race' && (hero.giant > 0 || hero.nitro > 0 || hero.boostMul > 1.5 || RACE.finishS - hero.s < RACE.sprintBanner) ? 2 : 1);
+    setBgmLevel(mode !== 'race' ? 0 : hero.giant > 0 || hero.nitro > 0 || hero.boost > 0 ? 2 : 1);
 
     // 固定步长模拟，弹簧与碰撞在低帧率下也稳定。快进 = 每帧多跑几步(步长不变，不会穿模)；
     // 单帧模拟预算有限：几百只鸭 20x 时跑不满就按预算降速，不拖垮渲染帧率
