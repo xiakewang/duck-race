@@ -414,7 +414,7 @@ export class DuckRenderer {
         hero.position.copy(dummy.position);
         hero.rotation.copy(dummy.rotation);
         hero.scale.copy(dummy.scale);
-        factory.applyLook(hero, model, duck.skin, duck.finish, duck.accessories, duck.bare);
+        factory.applyLook(hero, model, duck.skin, duck.finish, duck.accessories);
         hero.userData.special?.update(time, duck);
         factory.animateAccessories(hero, time, duck.phase);
       } else {

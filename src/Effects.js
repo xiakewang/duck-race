@@ -295,7 +295,7 @@ export class Effects {
 
   // 烈焰王者皇冠：冠顶持续向上飘散的火星
   #crownSparks(duck, dt) {
-    if (!duck.accessories.includes('flameCrown') || (SKINS[duck.skin].hides?.includes('head') && !duck.bare)) return;
+    if (!duck.accessories.includes('flameCrown')) return;
     duck.sparkClock = (duck.sparkClock ?? 0) + dt * (duck.isPlayer ? 22 : 9);
     const size = duck.size * V;
     const sin = Math.sin(duck.heading);

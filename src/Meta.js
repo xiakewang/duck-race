@@ -455,7 +455,7 @@ export class Meta {
     const first = dailyReward(1);
     const rules = this.boardTab === 'day'
       ? [
-        h('p.note', {}, `每天 0 点(北京时间)重置，次日自动发奖：第 1 名 限定皮肤自选券 +${first.vouchers}、烈焰王者皇冠、赤金流光与白银战翼(${TEMP_HOURS} 小时)`),
+        h('p.note', {}, `每天 0 点(北京时间)重置，次日自动发奖：第 1 名 限定皮肤自选券 +${first.vouchers}、潮流焕新券 +${first.refresh}、烈焰王者皇冠、赤金流光与白银战翼(${TEMP_HOURS} 小时)`),
         h('p.note', {}, `第 2~10 名 潮流焕新券 +${dailyReward(2).refresh}、白银战翼(${TEMP_HOURS} 小时)；第 11~100 名 潮流焕新券 +${dailyReward(11).refresh}`)
       ]
       : [

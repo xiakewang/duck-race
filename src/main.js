@@ -173,25 +173,22 @@ async function boot() {
 
   let codexDocked = false; // 图鉴停靠在右侧时，画面同样左移
 
-  // 只改展示中的鸭，不动 PLAYER 与存档：ref 为空即恢复实际装备
+  // 穿上一件之后的整身打扮：换皮肤/配色保留配饰与拖尾，配饰只顶掉同部位的那件
+  function wear(look, ref) {
+    const { kind, id } = parseRef(ref);
+    const next = { ...look, accessories: [...look.accessories] };
+    if (kind === 'skin' || kind === 'color') next.skin = id;
+    else if (kind === 'trail') next.trail = id;
+    else next.accessories = [...next.accessories.filter((a) => ACCESSORIES[a].slot !== ACCESSORIES[id].slot), id];
+    return next;
+  }
+
+  // 只改展示中的鸭，不动 PLAYER 与存档：ref 为空即恢复实际装备。与点「穿戴」后的样子一致
   function previewLook(ref) {
     const { player } = race;
-    const look = { skin: PLAYER.skin, finish: PLAYER.finish, accessories: [...PLAYER.accessories], trail: PLAYER.trail, bare: false };
-    if (ref) {
-      const { kind, id } = parseRef(ref);
-      // 整套皮肤/配色：摘掉配饰和拖尾，看清它本来的样子与自带尾流
-      if (kind === 'skin' || kind === 'color') Object.assign(look, { skin: id, accessories: [], trail: null });
-      else {
-        if (look.skin === 'diy') look.skin = 'classic'; // 工坊鸭的部件会盖住要看的这件
-        if (kind === 'trail') look.trail = id;
-        else {
-          // 脱掉皮肤自带的头饰等部件，同部位换成要看的这件
-          look.bare = true;
-          look.accessories = [...look.accessories.filter((a) => ACCESSORIES[a].slot !== ACCESSORIES[id].slot), id];
-        }
-      }
-    }
-    const changed = ['skin', 'finish', 'trail', 'bare'].some((k) => player[k] !== look[k]) || String(player.accessories) !== String(look.accessories);
+    const equipped = { skin: PLAYER.skin, finish: PLAYER.finish, accessories: [...PLAYER.accessories], trail: PLAYER.trail };
+    const look = ref ? wear(equipped, ref) : equipped;
+    const changed = ['skin', 'finish', 'trail'].some((k) => player[k] !== look[k]) || String(player.accessories) !== String(look.accessories);
     if (changed) {
       Object.assign(player, look);
       player.spring.trigger(2.8);
@@ -1423,10 +1420,8 @@ async function boot() {
       rename(name);
     },
     equip(ref) {
-      const { kind, id } = parseRef(ref);
-      if (kind === 'skin' || kind === 'color') PLAYER.skin = id;
-      else if (kind === 'trail') PLAYER.trail = id;
-      else PLAYER.accessories = [...PLAYER.accessories.filter((a) => ACCESSORIES[a].slot !== ACCESSORIES[id].slot), id];
+      const { skin, trail, accessories } = wear(PLAYER, ref);
+      Object.assign(PLAYER, { skin, trail, accessories });
       applyLook();
       ui.refreshMenu();
     },

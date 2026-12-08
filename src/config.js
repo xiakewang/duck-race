@@ -94,20 +94,20 @@ export const SKINS = {
   }),
   ghost: special('幽灵果冻鸭', '#4ff5d6', 'radial-gradient(circle,#e8fffb,#4ff5d6,#1aa8ff)'),
   koi: special('招财锦鲤鸭', '#e8342a', 'conic-gradient(#fff 0 35%,#e8342a 0 70%,#ffc42e 0)'),
-  // hides：皮肤自带部件占用的配饰部位
-  strawhat: special('热血草帽鸭', '#ffc93a', 'repeating-linear-gradient(0deg,#f4c95d 0 30%,#1f4fa8 30% 52%,#f4f4ee 52% 70%,#1f4fa8 70% 100%)', { hides: ['head', 'above'] }),
-  ninja: special('疾风忍鸭', '#ff8a1e', 'linear-gradient(135deg,#1c1c24 50%,#b88a2a 50% 72%,#c3121d 72%)', { hides: ['head'] }),
+  // haloLift：自带头发/帽子较高的皮肤，把天使光环抬到上面
+  strawhat: special('热血草帽鸭', '#ffc93a', 'repeating-linear-gradient(0deg,#f4c95d 0 30%,#1f4fa8 30% 52%,#f4f4ee 52% 70%,#1f4fa8 70% 100%)'),
+  ninja: special('疾风忍鸭', '#ff8a1e', 'linear-gradient(135deg,#1c1c24 50%,#b88a2a 50% 72%,#c3121d 72%)', { haloLift: 0.32 }),
   // DIY 工坊：颜色/涂装/鸭嘴等由 Diy.js 实时改写
-  diy: special('我的专属鸭', '#ffd21f', 'conic-gradient(#ff5470,#ffd23f,#4de1a8,#4db8ff,#c77dff,#ff5470)', { hides: ['head', 'above', 'face'] }),
-  golden: special('燃金爆发鸭', '#ffc81e', 'radial-gradient(circle,#fffbe0,#ffd21f 45%,#ff8a00)', { hides: ['head', 'above'], lid: { color: '#c98600' } }),
+  diy: special('我的专属鸭', '#ffd21f', 'conic-gradient(#ff5470,#ffd23f,#4de1a8,#4db8ff,#c77dff,#ff5470)'),
+  golden: special('燃金爆发鸭', '#ffc81e', 'radial-gradient(circle,#fffbe0,#ffd21f 45%,#ff8a00)', { haloLift: 0.32, lid: { color: '#c98600' } }),
   swordsman: special('市松剑客鸭', '#a8743c', 'repeating-conic-gradient(#1e4d3a 0 25%,#1c1e21 0 50%) 0 0/8px 8px'),
   eva: special('紫绿机甲鸭', '#351a80', 'linear-gradient(135deg,#2b1263 58%,#111116 58% 82%,#8dff3a 82%)', {
-    hides: ['above'], beakMaterial: { color: '#4a4e57', metalness: 0.95, roughness: 0.32 }
+    beakMaterial: { color: '#4a4e57', metalness: 0.95, roughness: 0.32 }
   }),
 
   // 高定盲盒隐藏款(见 skins/couture.js)
   blackgold: special('黑金巴洛克鸭', '#17131a', 'linear-gradient(135deg,#0b090d 35%,#e9c36c 50%,#0b090d 65%)', {
-    hides: ['head', 'above'], lid: { color: '#c9a050', metalness: 0.9 }, beakMaterial: { color: '#e2c486', metalness: 1, roughness: 0.18, clearcoat: 0.6 }
+    lid: { color: '#c9a050', metalness: 0.9 }, beakMaterial: { color: '#e2c486', metalness: 1, roughness: 0.18, clearcoat: 0.6 }
   }),
   dunhuang: special('敦煌飞天鸭', '#1d6f8e', 'conic-gradient(#1d6f8e 0 40%,#c4392a 0 70%,#dba93f 0)', {
     lid: { color: '#a97c2c' }, beakMaterial: { color: '#c99a3e', metalness: 0.85, roughness: 0.5 }
@@ -116,7 +116,7 @@ export const SKINS = {
     lid: { color: '#c98f22' }, beakMaterial: { color: '#e8a72c', metalness: 0.55, roughness: 0.38 }
   }),
   mermaid: special('极光人鱼鸭', '#bfaef5', 'linear-gradient(135deg,#f2a8e4,#a9b4fa,#9fe8fb)', {
-    hides: ['head'], lid: { color: '#8f74cc' }, beakMaterial: { color: '#f6efea', metalness: 0.2, roughness: 0.16, clearcoat: 1, iridescence: 0.9 }
+    lid: { color: '#8f74cc' }, beakMaterial: { color: '#f6efea', metalness: 0.2, roughness: 0.16, clearcoat: 1, iridescence: 0.9 }
   }),
   ukiyo: special('浮世绘浪花鸭', '#e8dcc0', 'radial-gradient(circle at 50% 32%,#d8341f 0 24%,#f3ead4 27% 55%,#132c63 58%)', {
     lid: { color: '#8a6a50' }, beakMaterial: { color: '#6e0f12', metalness: 0.1, roughness: 0.1, clearcoat: 1, clearcoatRoughness: 0.04 }
@@ -131,7 +131,7 @@ export const SKINS = {
     lid: { color: '#7a8498', metalness: 1 }, beakMaterial: { color: '#6f7886', metalness: 1, roughness: 0.04, clearcoat: 1 }
   }),
   astronaut: special('太空宇航鸭', '#e6e8ee', 'linear-gradient(180deg,#f4f5f8 45%,#d93a2e 45% 55%,#2358c8 55% 65%,#f4f5f8 65%)', {
-    hides: ['head', 'above', 'neck'], lid: { color: '#8a93a4' }, beakMaterial: { color: '#d4a04a', metalness: 0.8, roughness: 0.3 }
+    lid: { color: '#8a93a4' }, beakMaterial: { color: '#d4a04a', metalness: 0.8, roughness: 0.3 }
   }),
   amber: special('金箔琥珀鸭', '#e88c0a', 'radial-gradient(circle at 35% 30%,#fff0b0,#ffab14 35%,#a85000)', {
     lid: { color: '#b05e00' }, beakMaterial: { color: '#9a4a08', metalness: 0, roughness: 0.04, clearcoat: 1, emissive: '#3a1500', rim: '#d87a10', rimPower: 1.6 }
@@ -139,28 +139,28 @@ export const SKINS = {
 
   // 影视风格致敬(见 skins/cinema.js)
   monkey: special('金箍行者鸭', '#6a451f', 'linear-gradient(135deg,#3d2614 40%,#ffcc4a 52%,#8a1712 70%)', {
-    hides: ['head', 'above', 'neck'], lid: { color: '#8a5a22' }, beakMaterial: { color: '#e9b440', metalness: 1, roughness: 0.24 }
+    lid: { color: '#8a5a22' }, beakMaterial: { color: '#e9b440', metalness: 1, roughness: 0.24 }
   }),
   talisman: special('古宅贴符鸭', '#8cbcae', 'linear-gradient(180deg,#9fd0c0 38%,#ffd831 38% 56%,#151d45 56%)', {
-    hides: ['head', 'above', 'face'], lid: { color: '#4f8070' }, beakMaterial: { color: '#4f6a58', metalness: 0.85, roughness: 0.46 }
+    lid: { color: '#4f8070' }, beakMaterial: { color: '#4f6a58', metalness: 0.85, roughness: 0.46 }
   }),
   ironduck: special('红金动力鸭', '#8e0a14', 'radial-gradient(circle,#d8f8ff 0 14%,#d9b66c 24% 44%,#8e0a14 48%)', {
     lid: { color: '#c9a050', metalness: 0.9 }, beakMaterial: { color: '#e0bd7a', metalness: 1, roughness: 0.16, clearcoat: 1 }
   }),
   wizard: special('魔法学徒鸭', '#2a2a32', 'repeating-linear-gradient(45deg,#781626 0 5px,#d59a2c 5px 8px)', {
-    hides: ['head', 'above', 'face', 'neck'], lid: { color: '#6a5a50' }, beakMaterial: { color: '#c77a14', metalness: 0.25, roughness: 0.14, clearcoat: 1, rim: '#8a4a00' }
+    haloLift: 0.32, lid: { color: '#6a5a50' }, beakMaterial: { color: '#c77a14', metalness: 0.25, roughness: 0.14, clearcoat: 1, rim: '#8a4a00' }
   }),
   knight: special('暗夜骑士鸭', '#23262d', 'linear-gradient(135deg,#23262d 55%,#5c4a2a 55% 68%,#0d0e12 68%)', {
-    hides: ['head', 'above'], lid: { color: '#565c68' }, beakMaterial: { color: '#50555e', metalness: 0.95, roughness: 0.38 }
+    lid: { color: '#565c68' }, beakMaterial: { color: '#50555e', metalness: 0.95, roughness: 0.38 }
   }),
   matrix: special('矩阵特工鸭', '#0a2414', 'repeating-linear-gradient(90deg,#030705 0 3px,#2cff7a 3px 5px,#030705 5px 7px)', {
-    hides: ['face'], lid: { color: '#2a6a44' }, beakMaterial: { color: '#dfe6ee', metalness: 1, roughness: 0.07 }
+    lid: { color: '#2a6a44' }, beakMaterial: { color: '#dfe6ee', metalness: 1, roughness: 0.07 }
   }),
   captain: special('深海船长鸭', '#5a341c', 'linear-gradient(180deg,#121015 30%,#b7914a 30% 38%,#4a2a17 38% 70%,#6e1418 70%)', {
-    hides: ['head', 'above', 'face'], lid: { color: '#6a4426' }, beakMaterial: { color: '#a07c38', metalness: 0.95, roughness: 0.52 }
+    lid: { color: '#6a4426' }, beakMaterial: { color: '#a07c38', metalness: 0.95, roughness: 0.52 }
   }),
   kaiju: special('核能巨兽鸭', '#2a2e34', 'linear-gradient(135deg,#1e2125 45%,#10c8ff 52%,#1e2125 60%)', {
-    hides: ['head', 'above'], lid: { color: '#4a5058' }, beakMaterial: { color: '#101114', metalness: 0.3, roughness: 0.55 }
+    lid: { color: '#4a5058' }, beakMaterial: { color: '#101114', metalness: 0.3, roughness: 0.55 }
   }),
 
   // 固定釉面纹样(材质见 DuckFactory 的 porcelain 分支)
@@ -170,11 +170,11 @@ export const SKINS = {
 
   // ---- 情侣 CP：partner 指向搭子皮肤 ----
   demon: special('暗夜恶魔', '#4a1020', 'linear-gradient(135deg,#0b0508 45%,#c79a3b 50%,#a50d24 56%)', {
-    couple: 'angel', hides: ['head', 'above'], lid: { color: '#3a0a14' },
+    couple: 'angel', lid: { color: '#3a0a14' },
     beakMaterial: { color: '#15090c', metalness: 0.92, roughness: 0.3, rim: '#d4280f', rimPower: 2.4 }
   }),
   angel: special('圣光天使', '#f6e6c8', 'linear-gradient(135deg,#ffffff,#ffd96a)', {
-    couple: 'demon', hides: ['head', 'above'], beakMaterial: { color: '#e3c995', metalness: 0.95, roughness: 0.22 }
+    couple: 'demon', beakMaterial: { color: '#e3c995', metalness: 0.95, roughness: 0.22 }
   }),
   berry: special('草莓奶昔', '#ff7fa8', 'linear-gradient(180deg,#ff6d9a,#fff0f4)', { couple: 'soda' }),
   soda: special('海盐苏打', '#4fc8f0', 'linear-gradient(180deg,#2fb8f0,#f0fdff)', { couple: 'berry' })
@@ -183,10 +183,10 @@ export const SKINS = {
 // 奖励专属整套皮肤
 Object.assign(SKINS, {
   twinstar: special('双子星航鸭', '#b9cdf2', 'linear-gradient(135deg,#eef4ff 30%,#8fb4ff 55%,#3b5bd6 80%,#cfe0ff)', {
-    hides: ['head', 'above'], lid: { color: '#7d93c9' }, beakMaterial: { color: '#dfe7f5', metalness: 0.9, roughness: 0.22, clearcoat: 1 }
+    lid: { color: '#7d93c9' }, beakMaterial: { color: '#dfe7f5', metalness: 0.9, roughness: 0.22, clearcoat: 1 }
   }),
   goldsaint: special('黄金圣斗鸭', '#ffe066', 'linear-gradient(135deg,#fff3b0 20%,#f5c542 45%,#b8801a 70%,#ffe58a)', {
-    hides: ['head', 'above', 'neck'], lid: { color: '#e8b830', metalness: 0.9 }, beakMaterial: { color: '#ffe47a', metalness: 0.92, roughness: 0.18, clearcoat: 0.8 }
+    lid: { color: '#e8b830', metalness: 0.9 }, beakMaterial: { color: '#ffe47a', metalness: 0.92, roughness: 0.18, clearcoat: 0.8 }
   })
 });
 

@@ -880,8 +880,7 @@ export class DuckFactory {
     return group;
   }
 
-  // bare：图鉴试穿配饰时脱掉皮肤自带的头饰等部件，免得穿模或把配饰挤掉
-  applyLook(group, modelKey, skinKey, finish, accessoryList, bare = false) {
+  applyLook(group, modelKey, skinKey, finish, accessoryList) {
     const { parts, bubbles, outline, accessories } = group.userData;
     const geometries = this.models[modelKey].full;
     for (const [key, mesh] of Object.entries(parts)) {
@@ -901,11 +900,11 @@ export class DuckFactory {
       const geometry = this.accessories[modelKey].hero[key];
       mesh.geometry = geometry;
       if (geometry.userData.pivot) mesh.position.copy(geometry.userData.pivot);
-      // 皮肤自带部件(草帽、恶魔角等)占用的部位，同部位配饰让位
-      mesh.visible = accessoryList.includes(key) && (bare || !skin.hides?.includes(ACCESSORIES[key].slot));
+      else mesh.position.set(0, ACCESSORIES[key].slot === 'above' ? skin.haloLift ?? 0 : 0, 0);
+      mesh.visible = accessoryList.includes(key);
     }
     group.userData.aura.geometry = this.flameAuras[modelKey];
-    this.#applySpecial(group, modelKey, skin.special && !bare ? skinKey : null);
+    this.#applySpecial(group, modelKey, skin.special ? skinKey : null);
   }
 
   // 竹蜻蜓旋转、小草芽摆动
