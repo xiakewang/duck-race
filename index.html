@@ -80,6 +80,9 @@
   <button id="clean-restore" type="button" hidden aria-label="恢复界面"></button>
 
   <button id="bgm-btn" class="glass-btn icon-btn" type="button" aria-label="音乐开关" aria-pressed="true" title="背景音乐 开/关">🎵</button>
+  <!-- 提示条放在 #hud 外面：要盖在弹窗之上 -->
+  <div id="toast" role="status"></div>
+
   <div id="hud">
     <!-- 比赛 HUD -->
     <section id="status" class="panel race-only">
@@ -109,7 +112,6 @@
       <button type="button" data-speed="2" aria-pressed="false">2x</button>
     </section>
 
-    <div id="toast" role="status"></div>
     <div id="countdown" aria-live="assertive"></div>
     <div id="banner" aria-live="polite"></div>
 
@@ -192,6 +194,7 @@
     <nav id="lobby-tr" class="menu-only" aria-label="大厅功能">
       <button type="button" class="glass-btn chip-btn" data-open="help"><b>?</b><span>玩法说明</span></button>
       <button type="button" class="glass-btn chip-btn" data-open="tasks"><b>🎁</b><span>任务·签到</span><i id="task-dot" hidden></i></button>
+      <button type="button" class="glass-btn chip-btn" data-open="shop"><b>🛍️</b><span>商店</span></button>
       <button type="button" class="glass-btn chip-btn" data-open="collection"><b>📖</b><span>图鉴</span></button>
       <button type="button" class="glass-btn chip-btn" data-open="leaderboard"><b>🏆</b><span>排行榜</span></button>
       <button type="button" class="glass-btn chip-btn" id="lang-btn" data-no-i18n aria-label="Language / 语言"><b>🌐</b><span>中 / EN</span></button>

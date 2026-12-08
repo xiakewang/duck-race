@@ -3,6 +3,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { PACKS, PAID_SKINS, INVITE, CODE_ALPHABET, TEMP_REFS } from '../../src/catalog.js';
 import { RANKED, HALL, DRIFT_REWARD, TEMP_HOURS, dailyReward, serverDay, nextServerMidnight, nextOpening, driftRoom } from '../../src/net/rank.js';
 import { cleanName } from '../../src/net/protocol.js';
+import { GUMROAD_PRODUCTS, licenseKey, verifyLicense } from './gumroad.js';
 
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // 卡密与会话令牌
 const random = (n, alphabet = ALPHABET) => [...crypto.getRandomValues(new Uint8Array(n))].map((b) => alphabet[b % alphabet.length]).join('');
@@ -26,6 +27,7 @@ export class Hub extends DurableObject {
     this.store = ctx.storage;
     this.hits = new Map(); // 简易限流(内存即可)
     this.settledDay = '';
+    this.verifying = new Set(); // 正在向 Gumroad 验证的激活码
   }
 
   #limited(key, max, windowMs) {
@@ -190,31 +192,66 @@ export class Hub extends DurableObject {
     const p = await this.#byToken(token);
     if (!p) return fail('会话已失效，请刷新页面');
     if (this.#limited(`redeem:${ip}`, 20, 600e3)) return fail('尝试次数过多，请稍后再试');
+    const key = licenseKey(input);
+    if (key) return this.#redeemLicense(token, p, key);
     const code = String(input ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
     const record = code && (await this.store.get(`c:${code}`));
     if (!record) return fail('卡密无效');
     if (record.usedBy) return fail('卡密已被使用');
     const pack = PACKS[record.type];
-    let text = '';
-    if (pack.vouchers) {
-      p.vouchers += pack.vouchers;
-      text = `限定皮肤自选券 +${pack.vouchers}`;
-    } else if (pack.unlock) {
-      const fresh = pack.unlock.filter((s) => !p.paid.includes(s));
-      p.paid.push(...fresh);
-      const refund = pack.unlock.length - fresh.length; // 已拥有的那款折成自选券
-      p.vouchers += refund;
-      text = refund ? `情侣 CP 已解锁 · 重复部分折算自选券 +${refund}` : '情侣 CP 已解锁';
-    } else {
-      if (p.diy) return fail('DIY 出战权已解锁，卡密未被消耗');
-      p.diy = true;
-      text = 'DIY「保存并出战」已解锁';
-    }
+    if (pack.diy && p.diy) return fail('DIY 出战权已解锁，卡密未被消耗');
+    const text = this.#grant(p, pack);
     record.usedBy = p.pid;
     record.usedAt = Date.now();
     await this.store.put(`c:${code}`, record);
     await this.#put(p);
     return { ent: await this.#ent(p), text };
+  }
+
+  // 把卡包内容记到档案上，返回提示文案
+  #grant(p, pack) {
+    if (pack.vouchers) {
+      p.vouchers += pack.vouchers;
+      return `限定皮肤自选券 +${pack.vouchers}`;
+    }
+    if (pack.unlock) {
+      const fresh = pack.unlock.filter((s) => !p.paid.includes(s));
+      p.paid.push(...fresh);
+      const refund = pack.unlock.length - fresh.length; // 已拥有的那款折成自选券
+      p.vouchers += refund;
+      return refund ? `情侣 CP 已解锁 · 重复部分折算自选券 +${refund}` : '情侣 CP 已解锁';
+    }
+    p.diy = true;
+    return 'DIY「保存并出战」已解锁';
+  }
+
+  // Gumroad 激活码。g:<码> 记录已经兑给了谁：能在本地拦下的就不去请求，免得白白消耗次数
+  async #redeemLicense(token, player, key) {
+    const record = await this.store.get(`g:${key}`);
+    if (record) {
+      if (record.usedBy.includes(player.pid)) return fail('你已经兑换过这个激活码');
+      if (record.usedBy.length >= GUMROAD_PRODUCTS.find((g) => g.type === record.type).maxUses) return fail('卡密已被使用');
+      if (PACKS[record.type].unlock?.every((s) => player.paid.includes(s))) return fail('你已拥有这套皮肤，激活码未被消耗');
+    }
+    // 外部请求期间 Durable Object 会处理别的消息，同一个码要自己加锁
+    if (this.verifying.has(key)) return fail('正在验证中，请稍候');
+    this.verifying.add(key);
+    try {
+      const result = await verifyLicense(key);
+      if (result.unavailable) return fail('暂时连不上 Gumroad，请稍后再试');
+      if (result.invalid) return fail('卡密无效');
+      if (result.revoked) return fail('订单已退款或有争议，激活码已失效');
+      const { type, maxUses } = result.product;
+      if (!(result.uses <= maxUses)) return fail('卡密已被使用');
+      const p = await this.#byToken(token); // 等待期间档案可能变过，重新读取
+      if (!p) return fail('会话已失效，请刷新页面');
+      const text = this.#grant(p, PACKS[type]);
+      const usedBy = [...((await this.store.get(`g:${key}`))?.usedBy ?? []), p.pid];
+      await this.store.put({ [`g:${key}`]: { type, usedBy, usedAt: Date.now() }, [`p:${p.pid}`]: p });
+      return { ent: await this.#ent(p), text };
+    } finally {
+      this.verifying.delete(key);
+    }
   }
 
   async pick(token, skin) {

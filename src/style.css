@@ -386,7 +386,7 @@ body.drawer-open #lobby-br { opacity: 0; pointer-events: none; transform: transl
 #result strong { display: block; font-size: 40px; margin: 4px 0; }
 #result p { font-size: 14px; margin-bottom: 12px; }
 
-#toast { position: absolute; left: 50%; top: 24%; transform: translateX(-50%); white-space: nowrap; padding: 7px 16px; border-radius: 20px; background: rgba(15, 35, 58, 0.8); color: #fff; font-size: 14px; font-weight: 700; opacity: 0; z-index: 38; }
+#toast { position: fixed; pointer-events: none; left: 50%; top: 24%; transform: translateX(-50%); white-space: nowrap; padding: 7px 16px; border-radius: 20px; background: rgba(15, 35, 58, 0.8); color: #fff; font-size: 14px; font-weight: 700; opacity: 0; z-index: 48; }
 #toast.show { animation: toast 1.6s ease forwards; }
 @keyframes toast { 0% { opacity: 0; translate: 0 8px; } 12%, 75% { opacity: 1; translate: 0 0; } 100% { opacity: 0; } }
 

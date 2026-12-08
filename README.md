@@ -58,7 +58,7 @@ URL 参数：`?model=cry&skin=lava&finish=aurora&acc=crown,chain&sign=HELLO`(`sk
 
 赛道分四段(占全程比例)：0~20% 宽阔起跑段 → 20~55% 连续 S 弯漂移段(弯心内侧有加速带) → 55~85% 深渊激流段(漩涡、水怪、更密的道具箱) → 85~100% 略窄的冲刺直道(连续加速带，剩 300 米弹出「最后 300 米！冲刺！」)。走向由 `src/Track.js` 的 `buildHeadings()` 按赛程长度生成，河道网格按 60 米分块并做视锥剔除、两岸道具与护栏是全河道共用的实例化对象池；昵称与吐槽台词在 `src/names.js`。
 
-界面中英双语：源码里写中文，英文在 `src/i18n/locales.ts`(新增文案要补一条)，按浏览器语言自动选择，顶部「中 / EN」可切换。购买链接与价格在 `src/config/shop.ts`(中国大陆显示面包多，其他地区显示 Gumroad)。
+界面中英双语：源码里写中文，英文在 `src/i18n/locales.ts`(新增文案要补一条)，按浏览器语言自动选择，顶部「中 / EN」可切换。购买链接与价格在 `src/config/shop.ts`(中国大陆显示面包多，其他地区显示 Gumroad；面包多未上架的商品两边都走 Gumroad)。Gumroad 激活码由 Worker 校验(`worker/src/gumroad.js`)，改动后需单独 `wrangler deploy`。
 
 波浪与涌浪参数在 `src/Track.js`(JS 与着色器共用同一份)。
 

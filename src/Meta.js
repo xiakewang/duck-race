@@ -47,7 +47,7 @@ const clock = (ms) => {
   const two = (n) => String(n).padStart(2, '0');
   return `${s >= 3600 ? `${Math.floor(s / 3600)}:` : ''}${two(Math.floor(s / 60) % 60)}:${two(s % 60)}`;
 };
-const FORM_VIEWS = ['account', 'nature', 'private', 'practice', 'shop', 'diy'];
+const FORM_VIEWS = ['account', 'nature', 'private', 'practice', 'shop', 'redeem', 'diy'];
 
 export class Meta {
   // actions: toast, equip(ref), startDrift(), startMatch(mode), startPractice({mode,count,distance}),
@@ -309,20 +309,28 @@ export class Meta {
 
   /* ---------------------------------------------------------------- 商店 / 兑换 */
 
-  #redeemRow(placeholder) {
-    const input = h('input', { placeholder, maxLength: 20, autocomplete: 'off' });
-    return h('div.form-row.redeem', {}, input, this.#button('激活', () => this.#run(() => redeem(input.value)), 'hot'));
+  #redeemRow(placeholder, done) {
+    const input = h('input', { placeholder, maxLength: 64, autocomplete: 'off', spellcheck: false });
+    const button = this.#button('激活', async () => {
+      if (button.disabled || !input.value.trim()) return;
+      button.disabled = true; // 验证 Gumroad 要一两秒，别让人连点
+      const ok = await this.#run(() => redeem(input.value));
+      button.disabled = false;
+      if (ok) done?.();
+    }, 'hot');
+    input.addEventListener('keydown', (e) => e.key === 'Enter' && button.click());
+    return h('div.form-row.redeem', {}, input, button);
   }
 
   // 按地区只给出一个购买渠道
   #product(product, region) {
-    const cn = region === 'cn';
+    const cn = region === 'cn' && !(isPlaceholder(product.mianbaoduo) && !isPlaceholder(product.gumroad));
     const url = cn ? product.mianbaoduo : product.gumroad;
     return h(`div.pack${product.featured ? '.featured' : ''}`, {},
       product.featured && h('small.badge', {}, '主推'),
       h('b', {}, product.title),
       h('strong', {}, cn ? product.cny : product.usd),
-      h('small', {}, product.desc),
+      h('small', {}, (!cn && product.gumroadDesc) || product.desc),
       this.#button(cn ? '前往面包多购买' : 'Buy on Gumroad', () => {
         if (isPlaceholder(url)) this.actions.toast('商品即将上架，敬请期待');
         else window.open(url, '_blank', 'noopener');
@@ -341,14 +349,23 @@ export class Meta {
           : this.#button('用 1 张券', () => this.#run(() => pickSkin(id), `已解锁【${labelOf(ref)}】`), state.ent.vouchers ? 'hot' : '', !state.ent.vouchers)));
     });
     return ['🎫 卡密兑换 · 限定皮肤自选', [
-      this.#redeemRow('粘贴兑换码，如 ABCD-EFGH-JKLM'),
+      this.#button('🔑 兑换激活码', () => this.open('redeem'), 'hot'),
       this.#tickets(),
-      !net.online && h('p.note.warn', {}, '当前连不上联机服务器，暂时无法兑换。'),
-      h('p.note', {}, '付款后拿到兑换码，粘贴到上面的输入框即可到账。'),
+      h('p.note', {}, '付款后拿到激活码，点上面的按钮兑换即可到账。'),
       h('div.packs', {}, PRODUCTS.map((p) => this.#product(p, region))),
       h('h3', {}, '自选池(20 款)'),
       h('div.cards', {}, pool),
       h('p.note.warn', {}, '建议在兑换皮肤前点击个人头像复制保存您的 UID 与密码，防止更换设备后资产丢失。')
+    ]];
+  }
+
+  view_redeem() {
+    return ['🔑 兑换激活码', [
+      h('p.note', {}, '粘贴 Gumroad 收据里的 License Key，或站内兑换码。'),
+      this.#redeemRow('粘贴激活码', () => this.open('shop')),
+      !net.online && h('p.note.warn', {}, '当前连不上联机服务器，暂时无法兑换。'),
+      h('p.note.warn', {}, '建议在兑换皮肤前点击个人头像复制保存您的 UID 与密码，防止更换设备后资产丢失。'),
+      this.#button('返回商店', () => this.open('shop'))
     ]];
   }
 
