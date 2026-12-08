@@ -1,6 +1,7 @@
 // 大厅的弹窗与面板：任务签到(含好友邀请)、图鉴、商店兑换、账号、排行榜、玩法说明、
 // 各模式的开局配置(真人匹配 / 单机练习 / 好友房 / 纯自然)，以及联机热身水域面板。
 import { SKINS, DUCK_MAX, CLASSIC } from './config.js';
+import { PRACTICE } from './net/rank.js';
 import {
   TRAILS, ACC_ICONS, PAID_SKINS, CHECKIN, INVITE, labelOf, parseRef, sourceOf, allRefs, exchangeable
 } from './catalog.js';
@@ -37,6 +38,7 @@ const clampInt = (value, min, max, fallback) => Math.min(max, Math.max(min, Math
 export const parseNames = (text) => text.split(/[\n,，、;；\t]+/).map((s) => s.trim().slice(0, 8)).filter(Boolean).slice(0, DUCK_MAX);
 
 const MODE_NAMES = { classic: '经典竞速', brawl: '百鸭大乱斗' };
+const TASK_RULES = `真人匹配任务进度 ×2。单机练习 ×1：赛程 ≥${PRACTICE.distance} 米且同场 ≥${PRACTICE.field} 只才计完赛，同场 ≥${PRACTICE.field} 只才计名次。`;
 // 打开后不因档案变化重绘的视图(里面有正在输入的内容)
 // 倒计时：时:分:秒
 const clock = (ms) => {
@@ -71,7 +73,16 @@ export class Meta {
 
   /* ---------------------------------------------------------------- 框架 */
 
+  // 图鉴试穿：弹窗停靠到右侧，左边主舞台的鸭子换上这件(ref 为空则收起预览)
+  #preview(ref, docked = Boolean(ref)) {
+    this.previewing = ref;
+    $('modal').classList.toggle('docked', docked);
+    document.body.classList.toggle('codex-dock', docked);
+    this.actions.preview(ref, docked);
+  }
+
   open(view, arg) {
+    if (view !== 'collection' && (this.previewing || $('modal').classList.contains('docked'))) this.#preview(null);
     // 来源跳转的别名
     const tab = { checkin: 'daily', daily: 'daily', achievements: 'achievements', invite: 'invite' }[view];
     if (tab) {
@@ -92,6 +103,7 @@ export class Meta {
   }
 
   close() {
+    if (this.previewing || $('modal').classList.contains('docked')) this.#preview(null);
     this.view = null;
     $('modal').hidden = true;
   }
@@ -199,7 +211,8 @@ export class Meta {
         this.#button(status.done ? '今天已签到 ✓' : '签到领奖', () => this.#say(checkin()), status.done ? '' : 'hot', status.done),
         h('h3', {}, '每日任务(每天 0 点刷新)'),
         dailyList().map((t) => task({ ...t, rewardText: t.reward === 'color' ? '基础配色解锁券' : '随机配饰/拖尾' }, claimDaily)),
-        h('p.note', {}, `基础配色已收集 ${colorCount()}/${colorCount() + lockedColors().length}，集齐开惊喜礼盒。纯自然观赛不计任务。`)
+        h('p.note', {}, `基础配色已收集 ${colorCount()}/${colorCount() + lockedColors().length}，集齐开惊喜礼盒。纯自然观赛不计任务。`),
+        h('p.note', {}, TASK_RULES)
       );
     } else {
       out.push(achievementList().map((a) => task({ ...a, rewardText: labelOf(a.reward) }, claimAchievement)));
@@ -260,17 +273,31 @@ export class Meta {
       const source = sourceOf(ref);
       const paid = ref.startsWith('skin:') && PAID_SKINS.includes(parseRef(ref).id);
       const actions = [];
-      if (have) actions.push(this.#button('穿戴', () => (this.actions.equip(ref), this.actions.toast(`已穿戴【${labelOf(ref)}】`))));
+      if (have) actions.push(this.#button('穿戴', () => {
+        // 真正换上之后就不再是预览了
+        if (this.previewing) this.#preview(null, true);
+        this.actions.equip(ref);
+        this.actions.toast(`已穿戴【${labelOf(ref)}】`);
+        this.render();
+      }));
       else {
         actions.push(this.#button(paid ? '去兑换' : '去获取', () => this.open(source.go, ref)));
         if (ref.startsWith('color:') && state.progress.colorTickets > 0) actions.push(this.#button('用配色券', () => this.#say(useColorTicket(parseRef(ref).id)), 'hot'));
         if (exchangeable(ref) && state.progress.refreshTickets > 0) actions.push(this.#button('♻️焕新券', () => this.#say(useRefreshTicket(ref)), 'hot'));
       }
-      return h(`div.card${have ? '.owned' : '.locked'}`, { title: source.hint },
+      const show = (e) => {
+        if (e.target.closest('button')) return;
+        this.#preview(ref);
+        this.render();
+      };
+      return h(`div.card${have ? '.owned' : '.locked'}${this.previewing === ref ? '.previewing' : ''}`, {
+        title: source.hint, tabIndex: 0, onclick: show,
+        onkeydown: (e) => (e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget && (e.preventDefault(), show(e))
+      },
         h('small.tag', {}, ref.startsWith('color:') && have ? '基础' : source.tag),
         swatchOf(ref), h('b', {}, labelOf(ref)), h('div.card-actions', {}, actions));
     };
-    const out = [filters, this.#tickets()];
+    const out = [filters, this.#tickets(), h('p.note', {}, '点任意卡片即可 3D 试穿，拖动左侧画面旋转查看。')];
     for (const [kind, title] of groups) {
       const list = refs[kind].filter((ref) => this.filter === 'all' || (this.filter === 'owned') === owns(ref));
       if (!list.length) continue;
@@ -475,7 +502,8 @@ export class Meta {
         '参与奖：开赛时在场即可(中途离开也算)，结算后随机解锁 1 个基础配色(已集齐则潮流焕新券 +1)。',
         `名次奖要看到终点。前 10%：另得潮流焕新券 +${DRIFT_REWARD.topRefresh} 和 1 款基础配饰。第 1 名：全球锦鲤皇冠 + 潮流焕新券 +${DRIFT_REWARD.championRefresh}，并在大厅展示。`,
         '以上三档奖励每人每天各一次。大漂流不计日常任务与成就。'),
-      item('单机练习', '和 AI 鸭练手，经典竞速或大乱斗任选，人数与距离可自定义。超过 1 万米自动变为超长自然漂流。'),
+      item('单机练习', '和 AI 鸭练手，经典竞速或大乱斗任选，人数与距离可自定义。超过 1 万米自动变为超长自然漂流。', TASK_RULES, '练习赛不结算排位分，也不进积分日榜和总榜。'),
+      item('冲出护栏怎么办', '漂移太猛或被撞飞会翻出护栏，有 2.5 秒抢救时间：电脑按住反方向的 A/D 或 ←/→；手机向反方向大幅倾斜，或长按屏幕上的箭头。拉不回来就落水、回到赛道中间并减速。'),
       item('好友私密房', '创建房间生成 6 位房间码，自定义人数与距离，房主发车。不计积分。'),
       item('纯自然观赛', '零操作纯物理随机赛跑，支持自定义人数(2~500 只)、距离与批量导入名单，适合群抽奖。'),
       item('换装 / DIY 工坊', '换配色、整套皮肤、配饰与拖尾，或自己捏一只专属鸭。')
@@ -488,6 +516,7 @@ export class Meta {
     const card = (mode, icon, text) => h('button.mode-card', { onclick: () => (this.close(), this.actions.startMatch(mode)) }, h('b', {}, `${icon} ${MODE_NAMES[mode]}`), h('small', {}, text));
     return ['⚔️ 真人匹配', [
       h('p.note', {}, `全员真人手操 · 固定 ${NET.matchDistance} 米 · 满 ${NET.matchMin} 人发车`),
+      h('p.note.bonus', {}, '🔥 任务进度双倍：打 1 局顶 2 局'),
       card('classic', '🏁', '拼走线和漂移，道具适中'),
       card('brawl', '💥', '道具箱更密、冷却更快、互相弹开'),
       this.#button('🏆 查看排行榜', () => this.open('leaderboard'))
@@ -506,6 +535,8 @@ export class Meta {
       h('h3', {}, '鸭子数量(2~500)'), count.nodes,
       h('h3', {}, '赛道距离(500~100000 米)'), distance.nodes,
       h('p.note', {}, '超过 10000 米为超长自然漂流：全员自动，可导播、快进。'),
+      h('p.note', {}, TASK_RULES),
+      h('p.note', {}, '练习赛不结算排位分，也不进积分日榜和总榜。'),
       this.#button('开始练习', () => {
         this.close();
         this.actions.startPractice({ mode: config.mode, count: clampInt(config.count, 2, DUCK_MAX, 20), distance: clampInt(config.distance, 500, 100000, 3000) });

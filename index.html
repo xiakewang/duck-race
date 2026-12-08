@@ -113,6 +113,18 @@
     <div id="countdown" aria-live="assertive"></div>
     <div id="banner" aria-live="polite"></div>
 
+    <!-- 冲出护栏的抢救提示 -->
+    <div id="rescue" class="race-only" role="alert" hidden>
+      <div class="rescue-edge" aria-hidden="true"></div>
+      <div class="rescue-head">
+        <strong>⚠️ 冲出护栏！</strong>
+        <span id="rescue-hint"></span>
+        <div class="rescue-bar time"><i id="rescue-time"></i></div>
+        <div class="rescue-bar"><i id="rescue-progress"></i></div>
+      </div>
+      <button id="rescue-pad" type="button" aria-label="拉回河道"><span id="rescue-arrow"></span></button>
+    </div>
+
     <svg id="drift-arc" width="60" height="90" viewBox="0 0 60 90" fill="none" aria-hidden="true" style="display:none;width:60px;height:90px">
       <path class="track" d="M12 8 C54 24 54 66 12 82" pathLength="100" />
       <path class="fill" d="M12 82 C54 66 54 24 12 8" pathLength="100" />
@@ -286,6 +298,8 @@
         <button id="drawer-done" class="primary drawer-done-btn" type="button">完成换装</button>
       </div>
     </aside>
+
+    <div id="preview-banner" class="menu-only" role="status" hidden></div>
 
     <!-- 通用弹窗(任务/图鉴/商店/账号/说明…，内容由 Meta.js 生成) -->
     <div id="modal" class="menu-only" role="dialog" aria-modal="true" aria-labelledby="modal-title" hidden>

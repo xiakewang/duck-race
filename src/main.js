@@ -7,11 +7,12 @@ import { toggleLang } from './i18n/locales.ts';
 import { PLAYER, SKINS, ACCESSORIES, FINISHES, MODEL_OPTIONS, SKILLS, ITEMS, MONSTER, RACE, COURSE, COURSES, GAME, setCourse, applyUrlOverrides } from './config.js';
 import { Extras } from './UiExtras.js';
 import { Meta } from './Meta.js';
-import { TRAILS, refOfSkin, parseRef, sourceOf } from './catalog.js';
+import { TRAILS, refOfSkin, parseRef, sourceOf, labelOf } from './catalog.js';
 import { Shields } from './Shields.js';
 import { state, owns, canUseDiy, save, track as trackStat } from './profile.js';
 import { DIY } from './Diy.js';
 import { net, connect, api, refreshSession, rename } from './net/api.js';
+import { PRACTICE, MATCH_BONUS } from './net/rank.js';
 import { Online, onlineLayout } from './net/Online.js';
 import { FarSwarm } from './net/FarSwarm.js';
 import { TouchControls } from './Controls.js';
@@ -170,8 +171,35 @@ async function boot() {
     }
   }
 
+  let codexDocked = false; // 图鉴停靠在右侧时，画面同样左移
+
+  // 只改展示中的鸭，不动 PLAYER 与存档：ref 为空即恢复实际装备
+  function previewLook(ref) {
+    const { player } = race;
+    const look = { skin: PLAYER.skin, finish: PLAYER.finish, accessories: [...PLAYER.accessories], trail: PLAYER.trail };
+    if (ref) {
+      const { kind, id } = parseRef(ref);
+      // 整套皮肤/配色：摘掉配饰和拖尾，看清它本来的样子与自带尾流
+      if (kind === 'skin' || kind === 'color') Object.assign(look, { skin: id, accessories: [], trail: null });
+      else {
+        if (look.skin === 'diy') look.skin = 'classic'; // 工坊鸭的部件会盖住要看的这件
+        if (kind === 'trail') look.trail = id;
+        else look.accessories = [...look.accessories.filter((a) => ACCESSORIES[a].slot !== ACCESSORIES[id].slot), id];
+      }
+    }
+    const changed = ['skin', 'finish', 'trail'].some((k) => player[k] !== look[k]) || String(player.accessories) !== String(look.accessories);
+    if (changed) {
+      Object.assign(player, look);
+      player.spring.trigger(2.8);
+      effects.reset();
+    }
+    const banner = document.getElementById('preview-banner');
+    banner.hidden = !ref;
+    if (ref) banner.textContent = `图鉴预览中：${labelOf(ref)}（${owns(ref) ? '已拥有' : '未拥有'}）`;
+  }
+
   function syncDrawerOffset() {
-    const shift = ui?.drawerOpen && innerWidth > innerHeight ? Math.round(Math.min(410, innerWidth * 0.5) / 2) : 0;
+    const shift = (ui?.drawerOpen || codexDocked) && innerWidth > innerHeight ? Math.round(Math.min(410, innerWidth * 0.5) / 2) : 0;
     rig.setDrawerShift(shift);
     document.documentElement.style.setProperty('--drawer-shift', `${shift}px`);
   }
@@ -325,6 +353,18 @@ async function boot() {
   };
   document.getElementById('ctl-mode').addEventListener('click', toggleCtlMode);
   document.getElementById('lobby-ctl-mode').addEventListener('click', toggleCtlMode);
+  // 屏幕上的救援键：按住即向河道内发力(体感/触屏模式都可用，多指互不干扰)
+  const rescuePad = document.getElementById('rescue-pad');
+  const releasePad = () => (race.input.pad = 0);
+  rescuePad.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    race.input.pad = Number(rescuePad.dataset.dir);
+    rescuePad.setPointerCapture(e.pointerId);
+  });
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) rescuePad.addEventListener(type, releasePad);
+  rescuePad.addEventListener('contextmenu', (e) => e.preventDefault());
+
   // 点技能键的事件不能冒泡到画布/其他层，否则会被当成按右半屏转向
   const castBtn = document.getElementById('cast-btn');
   for (const type of ['pointerdown', 'pointerup', 'touchstart', 'touchend', 'touchmove', 'mousedown']) {
@@ -474,6 +514,7 @@ async function boot() {
       rig.orbitEnd();
     }
     race.input.target = null;
+    race.input.pad = 0;
     shiftHeld = false;
     touchDrift.held = false;
     updateDrift();
@@ -758,7 +799,7 @@ async function boot() {
     },
     grab() {
       raceHit = true;
-      trackStat('tentacle');
+      if (!session.rules.auto) addStat('tentacle');
     },
     hit() {
       raceHit = true;
@@ -848,15 +889,20 @@ async function boot() {
     rig.update(race.player, mode, time, 0, true);
   }
 
-  // 任务/成就统计(纯自然观赛不计)
+  // 任务/成就统计(纯自然观赛与大漂流不计)。真人匹配双倍进度
+  const addStat = (stat) => trackStat(stat, session?.rules.ranked ? MATCH_BONUS : 1);
+  // offline 用自己的门槛：session 为空即单机练习
   function recordFinish(rank, field, distance) {
-    if (race.nature || distance < 1000) return;
-    trackStat('finish');
-    if (raceHit) trackStat('hitFinish');
-    if (field >= 4) {
-      if (rank <= 5) trackStat('top5');
-      if (rank <= 3) trackStat('top3');
-      if (rank === 1) trackStat('win');
+    if (auto()) return;
+    const practice = !session;
+    const longEnough = distance >= (practice ? PRACTICE.distance : 1000);
+    const crowded = field >= (practice ? PRACTICE.field : 4);
+    if (longEnough && (!practice || crowded)) addStat('finish');
+    if (distance >= 1000 && raceHit) addStat('hitFinish');
+    if (crowded && (practice || longEnough)) {
+      if (rank <= 5) addStat('top5');
+      if (rank <= 3) addStat('top3');
+      if (rank === 1) addStat('win');
     }
   }
 
@@ -971,13 +1017,13 @@ async function boot() {
       if (where && where.distanceToSquared(view.position) > 90 * 90) return;
     }
     // 任务统计
-    if (!race.nature) {
-      if (event.type === 'miniBoost' && event.duck === player) trackStat('drift');
-      if (event.type === 'item' && event.duck === player) trackStat('item');
+    if (!auto()) {
+      if (event.type === 'miniBoost' && event.duck === player) addStat('drift');
+      if (event.type === 'item' && event.duck === player) addStat('item');
       if (event.type === 'ink' && (event.targets ?? [event.target]).includes(player)) raceHit = true;
       if (event.type === 'monsterStrike' && event.ducks.includes(player) && !race.net) {
         raceHit = true;
-        trackStat('tentacle');
+        addStat('tentacle');
       }
     }
     switch (event.type) {
@@ -1096,6 +1142,23 @@ async function boot() {
         break;
       case 'stuntFail':
         if (event.duck === player) ui.toast('💦 歪了！冲出边缘落水');
+        break;
+      case 'rescueStart':
+        if (event.duck === player) {
+          rig.shake(0.7);
+          raceHit = true;
+        }
+        break;
+      case 'rescued':
+        effects.burst(event.duck);
+        if (event.duck === player) ui.toast('🦆 极限救回！');
+        break;
+      case 'fell':
+        effects.splash(event.position, 60, 1.5);
+        if (event.duck === player) {
+          rig.shake(0.6);
+          ui.toast('💦 落水了！回到赛道');
+        }
         break;
       case 'sprint':
         ui.banner('最后 300 米！冲刺！');
@@ -1281,6 +1344,7 @@ async function boot() {
     const p = race.view;
     const racing = mode === 'race';
     updateTags();
+    ui.rescue(racing && !auto() ? race.player.rescue : null, touchOn ? controls.mode : 'keys');
     ui.slime(racing ? Math.min(1, p.slimeK * 1.4) : 0);
     ui.speed(racing ? Math.max((p.boostMul - 1.18) / 0.45, p.kick * 1.25, race.river.floodK * 0.7) : 0);
     if (!racing || !p.drift) {
@@ -1366,6 +1430,12 @@ async function boot() {
       else PLAYER.accessories = [...PLAYER.accessories.filter((a) => ACCESSORIES[a].slot !== ACCESSORIES[id].slot), id];
       applyLook();
       ui.refreshMenu();
+    },
+    preview(ref, docked) {
+      codexDocked = docked;
+      if (mode === 'menu') previewLook(ref);
+      else document.getElementById('preview-banner').hidden = true;
+      syncDrawerOffset();
     },
     startDrift: () => openRoom('drift'),
     startMatch: openRoom,

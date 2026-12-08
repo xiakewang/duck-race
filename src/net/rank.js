@@ -49,3 +49,7 @@ export function nextOpening(at = Date.now()) {
   const today = DRIFT_HOURS.map((h) => midnight + h * 3600e3).find((time) => time > at);
   return today ?? midnight + 86400e3 + DRIFT_HOURS[0] * 3600e3;
 }
+
+// 任务/成就进度结算：真人匹配翻倍；单机练习设防刷门槛
+export const PRACTICE = { distance: 2400, field: 10 };
+export const MATCH_BONUS = 2;

@@ -8,6 +8,7 @@ import { api, wsUrl, deviceId } from './api.js';
 import { decode, FLAG, SNAP } from './protocol.js';
 import { NET, createBody, stepBody, useTurbo, buildBoxes, buildLairs, lairState, lairStrikes, finishS, halfAt, roomMode, rulesOf, wander, grow, slipOn, zapped, bumpedBy, useShock, hookPull, BAIT_WARN } from './sim.js';
 import { separate } from './separate.js';
+import { RESCUE, startRescue, stepRescue, settleRescue } from './rescue.js';
 
 const SLOTS = NET.near + 1; // id 0 是自己，1~60 给对手复用
 
@@ -137,6 +138,7 @@ export class Online {
     } else if (m.t === 'shocked') {
       this.hooks.toast(m.n ? `震开 ${m.n} 只鸭！` : '周围没有鸭');
     } else if (m.t === 'bump') {
+      if (this.race.player.rescue) return;
       bumpedBy(this.body, m.side);
       this.race.player.spring.trigger(3.4);
       this.race.events.push({ type: 'crash', position: this.race.player.position.clone(), player: true });
@@ -347,6 +349,11 @@ export class Online {
     this.time = snap.time / 1000;
     player.rank = snap.rank;
 
+    // 被换位/抓走等瞬移时，悬挂状态直接作废
+    if (this.snapSelf && player.rescue) {
+      player.rescue = null;
+      this.body.hang = 0;
+    }
     // 本机预测与服务器的偏差：小偏差慢慢拉回，大偏差(被触手甩飞、重连)直接对齐
     const body = this.body;
     const ahead = snap.s + snap.vs * 0.08;
@@ -357,12 +364,13 @@ export class Online {
       body.s = snap.s;
       body.l = snap.l;
       body.vs = snap.vs;
-    } else {
+    } else if (!player.rescue) {
+      // 悬挂期间以本机为准；刚结束时服务器还没收到结果，横向先不回拉
       body.s += errS * 0.2;
-      body.l += errL * 0.15;
+      if (performance.now() > (this.settleUntil ?? 0)) body.l += errL * 0.15;
     }
     body.finished = Boolean(snap.flags & FLAG.finished);
-    body.spin = snap.flags & FLAG.spin ? Math.max(body.spin, 0.3) : 0;
+    body.spin = snap.flags & FLAG.spin && !player.rescue ? Math.max(body.spin, 0.3) : 0;
     this.asleep = Boolean(snap.flags & FLAG.asleep);
     if (this.rules.auto) {
       // 零操作场：加速状态全听服务器的
@@ -408,13 +416,13 @@ export class Online {
   }
 
   turbo() {
-    if (this.rules.auto || !this.race.running || !useTurbo(this.body, this.rules.turboCooldown)) return false;
+    if (this.rules.auto || !this.race.running || this.race.player.rescue || !useTurbo(this.body, this.rules.turboCooldown)) return false;
     this.send({ t: 'turbo' });
     return true;
   }
 
   shock() {
-    if (this.rules.auto || !this.race.running || !useShock(this.body, this.rules.shockCooldown)) return -1;
+    if (this.rules.auto || !this.race.running || this.race.player.rescue || !useShock(this.body, this.rules.shockCooldown)) return -1;
     this.send({ t: 'shock' });
     this.race.events.push({ type: 'shock', position: this.race.player.position.clone() });
     return -1; // 命中数由服务器回报
@@ -422,7 +430,7 @@ export class Online {
 
   useItem() {
     const key = this.race.player.item;
-    if (this.rules.auto || !key || !this.race.running) return false;
+    if (this.rules.auto || !key || !this.race.running || this.race.player.rescue) return false;
     this.race.player.item = null;
     this.send({ t: 'item' });
     // 这几样的结果要等服务器选目标
@@ -485,6 +493,7 @@ export class Online {
         player.kick = 1;
         race.events.push({ type: 'miniBoost', duck: player, level });
       }
+      if (!auto) this.#rescueStep(dt);
     }
     Object.assign(player, {
       s: body.s, l: body.l, vs: racing ? body.vs : 0, vl: body.vl, drift: body.drift, driftCharge: body.driftT,
@@ -518,7 +527,8 @@ export class Online {
       duck.frozen = Math.max(0, duck.frozen - dt);
     }
     // 近景鸭群(含自己)互相推开，避免模型叠在一起
-    separate(race.ducks, dt, (s) => halfAt(s, this.distance) - RACE.duckRadius);
+    separate(player.rescue ? race.ducks.filter((d) => d !== player) : race.ducks, dt, (s) => halfAt(s, this.distance) - RACE.duckRadius);
+    if (player.rescue) player.pushS = player.pushL = 0;
     for (const duck of race.ducks) {
       duck.spring.update(dt);
       duck.size += ((duck.giant > 0 ? ITEMS.giant.scale : 1) - duck.size) * (1 - Math.exp(-7 * dt));
@@ -528,6 +538,36 @@ export class Online {
     this.#hazards(dt, racing);
     this.#soaps(dt);
     this.#itemTimers(dt);
+  }
+
+  // 冲出护栏与救回都由本机判定，结果发给服务器套用同一份规则
+  #rescueStep(dt) {
+    const { race, body } = this;
+    const player = race.player;
+    const half = halfAt(body.s, this.distance) - RACE.duckRadius;
+    if (!player.rescue) {
+      const knocked = body.spin > 0 || body.bumped > 0;
+      const out = (body.impactDrift && body.impact > RESCUE.driftInto) || (knocked && body.impact > RESCUE.knockInto);
+      if (!out || body.finished || body.hangCool > 0 || body.giant > 0 || body.shield > 0) return;
+      const side = Math.sign(body.l) || 1;
+      player.rescue = startRescue(side);
+      body.hang = RESCUE.time + 1;
+      body.hangCool = RESCUE.time + RESCUE.cool;
+      body.spin = body.slow = 0;
+      this.send({ t: 'hang' });
+      race.events.push({ type: 'rescueStart', duck: player, side });
+      return;
+    }
+    const { side } = player.rescue;
+    const result = body.finished ? 'saved' : stepRescue(player.rescue, race.input, dt);
+    if (!result) return;
+    player.rescue = null;
+    body.hang = 0;
+    settleRescue(body, side, result === 'saved', half);
+    this.settleUntil = performance.now() + 800;
+    this.send({ t: 'rescue', ok: result === 'saved' });
+    player.spring.trigger(3);
+    race.events.push({ type: result === 'saved' ? 'rescued' : 'fell', duck: player, position: player.position.clone() });
   }
 
   // 肥皂：抛出 0.5 秒落水，到时间消失；踩没踩中以服务器为准

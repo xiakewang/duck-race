@@ -7,6 +7,7 @@ import { getWaveHeight, surgeAt } from './Track.js';
 import { randomNames } from './names.js';
 import { Hazards } from './Hazards.js';
 import { RiverEvents } from './RiverEvents.js';
+import { RESCUE, startRescue, stepRescue, settleRescue } from './net/rescue.js';
 
 const { clamp, damp, smoothstep } = THREE.MathUtils;
 const MODELS = Object.keys(MODEL_OPTIONS);
@@ -61,6 +62,8 @@ export function makeDuck(fields) {
     catchup: 1, // 追赶/领跑阻尼系数
     rank: 1,
     captive: false, // 被水怪抓住/甩飞中
+    rescue: null, // 冲出护栏、等待手动拉回({ side, t, progress })
+    rescueCool: 0,
     lift: 0, // 离水高度(水怪、水柱)
     flip: 0, // 空翻角度
     hop: 0, // 水柱顶起剩余时间
@@ -122,7 +125,7 @@ export class Race {
     this.track = track;
     this.ducks = [];
     // axis：键盘 -1/0/1；target：拖动时的目标横向位置；drift：漂移键按住；swipe：滑动方向
-    this.input = { axis: 0, target: null, drift: false, swipe: 0, steer: 0 }; // steer：体感/滑屏的连续转向(-1..1)
+    this.input = { axis: 0, target: null, drift: false, swipe: 0, steer: 0, pull: 0, pad: 0 }; // steer：体感/滑屏的连续转向(-1..1)；pull/pad：救回时的反向发力
     this.nature = false; // 纯自然漂流：所有鸭(含玩家)全自动
     this.net = null; // 联机会话(见 net/Online.js)：模拟由服务器权威，本地只做预测与插值
     this.autoItems = false; // 手动模式下玩家鸭也自动放技能
@@ -179,7 +182,7 @@ export class Race {
     this.linked = false;
     this.cooling = [];
     this.boxes = boxes.map((b) => ({ ...b, respawn: 0, position: this.track.toWorld(b.s, b.l) }));
-    Object.assign(this.input, { axis: 0, target: null, drift: false, swipe: 0, steer: 0 });
+    Object.assign(this.input, { axis: 0, target: null, drift: false, swipe: 0, steer: 0, pull: 0, pad: 0 });
     this.player = makeDuck({
       id: 0, isPlayer: true, name: PLAYER.name, model: PLAYER.model, skin: PLAYER.skin, finish: PLAYER.finish,
       accessories: [...PLAYER.accessories], trail: PLAYER.trail, s: RACE.startS - 6, l: 0
@@ -213,7 +216,7 @@ export class Race {
     this.aiTurboTimer = 2;
     this.partner = null;
     this.linked = false;
-    Object.assign(this.input, { axis: 0, target: null, drift: false, swipe: 0 });
+    Object.assign(this.input, { axis: 0, target: null, drift: false, swipe: 0, pull: 0, pad: 0 });
     this.skillTimer = CLASSIC.skillInterval; // 距下次盲盒技能刷新的秒数
     this.#buildBoxes();
 
@@ -283,7 +286,7 @@ export class Race {
   }
 
   #pickTarget(duck, key) {
-    const ok = (d) => d !== duck && !d.finishRank && !d.captive && d.stunt <= 0 && d.shield <= 0 && !this.#friend(duck, d);
+    const ok = (d) => d !== duck && !d.finishRank && !d.captive && !d.rescue && d.stunt <= 0 && d.shield <= 0 && !this.#friend(duck, d);
     const dist = (d) => Math.hypot(d.s - duck.s, d.l - duck.l);
     if (key === 'bait') {
       const first = this.ranking.find((d) => !d.finishRank);
@@ -302,7 +305,7 @@ export class Race {
 
   // 腾空：跳台 / 被巨无霸撞飞 / 被炸飞，共用一套抛物线 + 翻滚
   #launch(duck, dur, height, kind) {
-    if (duck.stunt > 0 || duck.captive || duck.finishRank) return false;
+    if (duck.stunt > 0 || duck.captive || duck.rescue || duck.finishRank) return false;
     duck.stunt = duck.stuntDur = dur;
     duck.stuntH = height;
     duck.stuntKind = kind;
@@ -332,8 +335,11 @@ export class Race {
     duck.stuntCool = 1;
     const half = this.track.halfAt(duck.s) - RACE.duckRadius;
     const out = Math.abs(duck.l) > half;
+    const side = Math.sign(duck.l);
     duck.l = clamp(duck.l, -half, half);
     this.wobble(duck, 3);
+    // 落点在护栏外：玩家有机会手动拉回来
+    if (out && this.#startRescue(duck, side)) return;
     this.events.push({ type: 'splash', position: duck.position.clone() });
     if (!ramp) {
       duck.vl = 0;
@@ -352,6 +358,39 @@ export class Race {
       duck.kick = 0.8;
       this.events.push({ type: 'stuntLand', duck });
     }
+  }
+
+  // 只有手操中的玩家会悬在栏外等救；人机照旧弹回
+  #startRescue(duck, side) {
+    if (!duck.isPlayer || this.nature || duck.finishRank || duck.rescueCool > 0 || duck.giant > 0 || duck.shield > 0) return false;
+    duck.rescue = startRescue(side);
+    duck.l = side * (this.track.halfAt(duck.s) - RACE.duckRadius);
+    duck.vl = 0;
+    duck.drift = duck.driftCharge = 0;
+    duck.turbo = duck.nitro = duck.boost = duck.kick = duck.spinT = duck.frozen = duck.slow = 0;
+    duck.boostMul = 1;
+    duck.wobbleCooldown = 0;
+    this.wobble(duck, 3.5);
+    this.events.push({ type: 'rescueStart', duck, side });
+    return true;
+  }
+
+  #hang(duck, dt) {
+    const { side } = duck.rescue;
+    const half = this.track.halfAt(duck.s) - RACE.duckRadius;
+    duck.vs = damp(duck.vs, duck.pace * RESCUE.slow, 3, dt);
+    duck.s = clamp(duck.s + duck.vs * dt, 2, this.track.length - 4);
+    duck.l = side * half;
+    duck.vl = 0;
+    duck.frozen = 0;
+    duck.immune = Math.max(duck.immune, 0.2); // 悬空时不吃撞击、换位
+    const result = stepRescue(duck.rescue, this.input, dt);
+    if (!result) return;
+    duck.rescue = null;
+    duck.rescueCool = RESCUE.cool;
+    settleRescue(duck, side, result === 'saved', half);
+    this.wobble(duck, 3);
+    this.events.push({ type: result === 'saved' ? 'rescued' : 'fell', duck, position: duck.position.clone() });
   }
 
   #checkRamp(duck) {
@@ -616,8 +655,12 @@ export class Race {
   #drive(duck, dt, time) {
     const half = this.track.halfAt(duck.s) - RACE.duckRadius;
     const zone = (duck.zone = this.track.zoneAt(duck.s, duck.l));
-    for (const key of ['turbo', 'nitro', 'boost', 'rapid', 'giant', 'slow', 'stun', 'fenceT', 'frozen', 'bombCool', 'stuntCool']) duck[key] = Math.max(0, duck[key] - dt);
+    for (const key of ['turbo', 'nitro', 'boost', 'rapid', 'giant', 'slow', 'stun', 'fenceT', 'frozen', 'bombCool', 'stuntCool', 'rescueCool']) duck[key] = Math.max(0, duck[key] - dt);
     duck.kick = Math.max(0, duck.kick - dt * 0.9);
+    if (duck.rescue) {
+      this.#hang(duck, dt);
+      return;
+    }
     this.#itemLogic(duck, dt);
     if (duck.giant <= 0 && duck.giantHits > 0) {
       if (duck.giantHits >= 2) this.events.push({ type: 'bowling', duck, count: duck.giantHits });
@@ -714,6 +757,9 @@ export class Race {
     const limit = this.track.halfAt(duck.s) - RACE.duckRadius * Math.min(duck.size, 1.7) * 0.85; // 碰撞半径缩 15%，视觉上贴到岸才算撞
     if (Math.abs(duck.l) > limit) {
       const side = Math.sign(duck.l);
+      // 漂移或被撞得太猛：翻出护栏
+      const impact = duck.vl * side;
+      if (((duck.drift && impact > RESCUE.driftInto) || (duck.spinT > 0 && impact > RESCUE.knockInto)) && this.#startRescue(duck, side)) return;
       if (duck.drift) {
         // 漂移撞墙：立刻中断漂移、蓄力清零(蓝/橙/紫火熄灭)并轻微减速，防止蹭墙攒超级加速
         duck.drift = 0;
@@ -880,7 +926,7 @@ export class Race {
   #collidePair(a, b) {
     const ds = b.s - a.s;
     const dl = b.l - a.l;
-    if (a.captive || b.captive || a.hop > 0 || b.hop > 0 || a.stunt > 0 || b.stunt > 0) return;
+    if (a.captive || b.captive || a.rescue || b.rescue || a.hop > 0 || b.hop > 0 || a.stunt > 0 || b.stunt > 0) return;
     const reach = RACE.duckRadius * (Math.min(a.size, 2.2) + Math.min(b.size, 2.2));
     const d2 = ds * ds + dl * dl;
     if (!(d2 < reach * reach) || !(d2 >= 1e-6)) return; // 写成取反形式：NaN 也会在这里被挡掉
@@ -932,7 +978,7 @@ export class Race {
   }
 
   #canSpin(duck) {
-    return duck.spinT <= 0 && duck.immune <= 0 && duck.shield <= 0 && !duck.finishRank && duck.giant <= 0 && duck.nitro <= 0 && !duck.captive && duck.hop <= 0 && duck.stunt <= 0;
+    return duck.spinT <= 0 && duck.immune <= 0 && duck.shield <= 0 && !duck.finishRank && duck.giant <= 0 && duck.nitro <= 0 && !duck.captive && !duck.rescue && duck.hop <= 0 && duck.stunt <= 0;
   }
 
   // 决定这次接触是否要打转。返回 true 表示已处理
@@ -1044,6 +1090,7 @@ export class Race {
       duck.turbo = duck.nitro = duck.boost = duck.giant = duck.drift = duck.hop = duck.lift = duck.flip = 0;
       duck.frozen = duck.bomb = duck.stunt = 0;
       duck.item = null;
+      duck.rescue = null;
       this.wobble(duck, 2.5);
       if (duck.isPlayer) this.events.push({ type: 'playerFinish', rank: duck.finishRank, time: this.elapsed });
     }
@@ -1099,7 +1146,7 @@ export class Race {
     }
     const boxes = this.boxes;
     for (const duck of this.ducks) {
-      if (duck.finishRank || duck.captive || duck.hop > 0) continue;
+      if (duck.finishRank || duck.captive || duck.rescue || duck.hop > 0) continue;
       const reach = 0.45 + RACE.duckRadius * duck.size;
       let lo = 0;
       let hi = boxes.length;
@@ -1180,7 +1227,7 @@ export class Race {
   usePlayerItem() {
     if (this.net) return this.net.useItem();
     const p = this.player;
-    if (!this.running || p.finishRank || p.captive || !p.item || p.itemRoll > 0) return null;
+    if (!this.running || p.finishRank || p.captive || p.rescue || !p.item || p.itemRoll > 0) return null;
     return this.#useItem(p);
   }
 
@@ -1449,7 +1496,7 @@ export class Race {
   /* ---------------- 技能 ---------------- */
 
   #ready(key) {
-    return this.running && this.cooldowns[key] <= 0 && !this.player.finishRank;
+    return this.running && this.cooldowns[key] <= 0 && !this.player.finishRank && !this.player.rescue;
   }
 
   // 技能满冷却：大乱斗(单机与联机)更短
@@ -1525,6 +1572,8 @@ export class Race {
       // 联机近景的弹性推挤只偏移画面位置(见 net/separate.js)
       vs += duck.pushS || 0;
       vl += duck.pushL || 0;
+      const hang = duck.rescue;
+      if (hang) vl += hang.side * RESCUE.over * (1 - 0.85 * Math.min(1, hang.progress));
       const p = this.track.toWorld(vs, vl, duck.position);
       const heading = this.track.headingAt(vs);
       const sin = Math.sin(heading);
@@ -1559,6 +1608,12 @@ export class Race {
       duck.roll = Math.atan(duck.slopeS) * 1.0 + duck.lean + Math.sin(time * 2.1 + duck.phase) * 0.065 + whirl;
       const pushing = clamp((duck.boostMul - 1) / 0.7, 0, 1);
       duck.pitch = -Math.atan(duck.slopeF) * 0.9 + Math.cos(time * 1.8 + duck.phase) * 0.045 - pushing * 0.14 + duck.flip;
+      if (hang) {
+        const k = 1 - 0.7 * Math.min(1, hang.progress);
+        duck.roll += hang.side * 0.75 * k + Math.sin(time * 17) * 0.16 * k;
+        duck.pitch += Math.sin(time * 11) * 0.12 * k;
+        p.y += 0.75 * k;
+      }
       // 被水怪举起时扭头朝向后方镜头，哭脸看得见
       if (duck.captive && duck.flip < 0.5 && duck.flip > -0.5) duck.yaw += Math.PI + Math.sin(time * 19) * 0.45;
     }

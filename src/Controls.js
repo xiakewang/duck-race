@@ -1,6 +1,7 @@
 // 移动端操控：陀螺仪体感转向 + 自动漂移，以及【触屏】备用模式(长按左/右半屏持续转向)
 // 输出写进 race.input：steer(-1..1 连续转向)、drift(是否漂移)、swipe(漂移方向)
 import { GYRO } from './config.js';
+import { RESCUE } from './net/rescue.js';
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
@@ -181,6 +182,7 @@ export class TouchControls {
     if (!active) {
       input.steer = 0;
       input.swipe = 0;
+      input.pull = 0;
       if (this.state.on) input.drift = false;
       this.state.on = false;
       return;
@@ -199,6 +201,10 @@ export class TouchControls {
       if (Math.abs(this.vt) < 0.3) this.vt = 0;
       tilt = this.vt;
     }
+    // 救回要用大幅度倾斜；触屏则是长按对应半屏
+    input.pull = this.mode === 'gyro' && this.manualTilt === null
+      ? (Math.abs(tilt) >= RESCUE.tilt ? Math.sign(tilt) : 0)
+      : this.hold?.side ?? (this.manualTilt !== null && Math.abs(tilt) >= RESCUE.tilt ? Math.sign(tilt) : 0);
     input.steer = steerFromTilt(tilt);
     autoDrift(this.state, tilt, this.race.player.vs);
     input.drift = this.state.on;

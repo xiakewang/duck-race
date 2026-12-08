@@ -94,7 +94,7 @@ export const DAILY_TASKS = [
   { id: 'finish', label: '完成 1 局比赛', stat: 'finish', goal: 1, reward: 'accessory' },
   { id: 'drift', label: '触发 10 次漂移加速', stat: 'drift', goal: 10, reward: 'color' },
   { id: 'item', label: '使用 3 次道具', stat: 'item', goal: 3, reward: 'accessory' },
-  { id: 'top5', label: '拿一次前 5 名(4 只以上同场)', stat: 'top5', goal: 1, reward: 'color' }
+  { id: 'top5', label: '拿一次前 5 名', stat: 'top5', goal: 1, reward: 'color' }
 ];
 
 // 永久成就：前几项约 5~15 分钟可达(标准赛一局 2 分多钟)

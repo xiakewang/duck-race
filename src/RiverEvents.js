@@ -96,7 +96,7 @@ export class RiverEvents {
       const dirS = Math.cos(log.angle);
       const dirL = Math.sin(log.angle);
       for (const duck of race.ducks) {
-        if (duck.finishRank || duck.captive || duck.stunt > 0 || duck.hop > 0) continue;
+        if (duck.finishRank || duck.captive || duck.rescue || duck.stunt > 0 || duck.hop > 0) continue;
         const ds = duck.s - log.s;
         if (Math.abs(ds) > L + 2) continue;
         const dl = duck.l - log.l;

@@ -3,6 +3,7 @@ import { CLASSIC, SKINS, SKIN_GROUPS, FINISHES, ACCESSORIES, MODEL_OPTIONS, ITEM
 import { Scroller } from './Scroller.js';
 import { TRAILS, BASE_COLORS, sourceOf, refOfSkin } from './catalog.js';
 import { owns, colorCount } from './profile.js';
+import { RESCUE } from './net/rescue.js';
 
 const $ = (id) => document.getElementById(id);
 const pickKeys = (dictionary, keys) => Object.fromEntries(keys.map((k) => [k, dictionary[k]]));
@@ -220,6 +221,32 @@ export class UI {
     document.body.classList.toggle('drawer-open', this.drawerOpen);
     this.onDrawerToggle?.(this.drawerOpen);
     if (this.drawerOpen) requestAnimationFrame(() => this.syncScrollers());
+  }
+
+  // 冲出护栏的红色警告：边缘红光 + 指向河道内的箭头键 + 倒计时与拉回进度
+  rescue(state, scheme) {
+    const root = $('rescue');
+    if (!state) {
+      if (!root.hidden) root.hidden = true;
+      return;
+    }
+    const dir = -state.side; // 要往哪边拉
+    const key = `${dir}|${scheme}`;
+    if (root.dataset.key !== key || root.hidden) {
+      root.dataset.key = key;
+      root.dataset.side = state.side > 0 ? 'right' : 'left';
+      $('rescue-pad').dataset.dir = String(dir);
+      $('rescue-arrow').textContent = dir < 0 ? '⬅' : '➡';
+      $('rescue-hint').textContent = scheme === 'keys'
+        ? (dir < 0 ? '按住 A / ← 拉回来！' : '按住 D / → 拉回来！')
+        : scheme === 'gyro'
+          ? (dir < 0 ? '向左猛倾手机，或按住左侧箭头！' : '向右猛倾手机，或按住右侧箭头！')
+          : (dir < 0 ? '长按左侧箭头拉回来！' : '长按右侧箭头拉回来！');
+      root.hidden = false;
+    }
+    root.classList.toggle('pulling', Boolean(state.pulling));
+    $('rescue-time').style.width = `${Math.max(0, state.t / RESCUE.time) * 100}%`;
+    $('rescue-progress').style.width = `${Math.min(1, state.progress) * 100}%`;
   }
 
   setMuted(muted) {

@@ -3,7 +3,33 @@ import { gfx } from './gfx.js';
 import * as THREE from 'three';
 
 const MAX = gfx.particles;
-export const SHAPE = { glow: 0, star: 1, heart: 2, coin: 3, bubble: 4, spark: 5, leaf: 6, wave: 7, feather: 8, square: 9, bat: 10, lotus: 11, cloud: 12 };
+export const SHAPE = { glow: 0, star: 1, heart: 2, coin: 3, bubble: 4, spark: 5, leaf: 6, wave: 7, feather: 8, square: 9, bat: 10, lotus: 11, cloud: 12, glyph: 13 };
+
+// 代码雨字符图集(4×4)：R 通道是笔画本体，A 通道含深色描边，在亮色水面上也看得清
+function glyphAtlas() {
+  const cell = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = cell * 4;
+  const g = canvas.getContext('2d');
+  g.font = '900 50px Consolas, Menlo, monospace';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.lineJoin = 'round';
+  [...'01ｱｳ01ﾊﾐ10ﾘﾅ7Z0１'].slice(0, 16).forEach((ch, i) => {
+    const x = (i % 4) * cell + cell / 2;
+    const y = Math.floor(i / 4) * cell + cell / 2;
+    g.strokeStyle = '#000000';
+    g.lineWidth = 11;
+    g.strokeText(ch, x, y);
+    g.fillStyle = '#ffffff';
+    g.fillText(ch, x, y);
+  });
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.flipY = false;
+  texture.generateMipmaps = false;
+  texture.minFilter = THREE.LinearFilter;
+  return texture;
+}
 
 export class Particles {
   constructor(scene) {
@@ -20,7 +46,7 @@ export class Particles {
     geometry.setDrawRange(0, 0);
 
     this.material = new THREE.ShaderMaterial({
-      uniforms: { uScale: { value: 600 } },
+      uniforms: { uScale: { value: 600 }, uGlyphs: { value: glyphAtlas() } },
       vertexShader: /* glsl */ `
         attribute vec4 aColor;
         attribute vec3 aParams;
@@ -38,6 +64,7 @@ export class Particles {
       fragmentShader: /* glsl */ `
         varying vec4 vColor;
         varying vec2 vShape;
+        uniform sampler2D uGlyphs;
         void main() {
           vec2 p = (gl_PointCoord - 0.5) * 2.0;
           p.y = -p.y;
@@ -122,6 +149,13 @@ export class Particles {
             vec2 w = p - vec2(0.05, 0.12);
             float swirl = smoothstep(0.6, 0.9, sin(length(w) * 22.0 - atan(w.y, w.x)));
             color = mix(color, vec3(1.0), swirl * step(length(w), 0.36) * 0.7);
+          } else if (shape == 13) {
+            // 代码字符：角度决定取哪一格，旋转速度即闪变速度
+            float index = floor(mod(vShape.y, 6.2832) / 6.2832 * 16.0);
+            vec2 cell = vec2(mod(index, 4.0), floor(index / 4.0));
+            vec4 t = texture2D(uGlyphs, (cell + gl_PointCoord) / 4.0);
+            a = t.a;
+            color = mix(vec3(0.0, 0.07, 0.02), color, t.r);
           } else {
             a = 1.0 - smoothstep(0.35, 0.9, r);
           }

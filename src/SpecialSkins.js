@@ -220,9 +220,50 @@ export const trailKeyOf = (duck) => {
   return duck.trail ? `diy-${duck.trail}` : duck.skin;
 };
 
+// 代码雨：7 列字符落在鸭尾之后的水面尾迹上。起点最近 1.9 米、最高 0.9 米，
+// 俯视镜头里也不会盖到身体、翅膀和头饰
+const RAIN = { columns: 7, spacing: 0.27, near: 1.9, spread: 0.7, low: 0.2, high: 0.9, drift: 1.6, idleDrift: 2.8, fan: 0.34 };
+function emitCodeRain(particles, duck, trail, dt) {
+  const sin = Math.sin(duck.heading);
+  const cos = Math.cos(duck.heading);
+  const size = duck.size;
+  const base = duck.waterY + duck.lift;
+  const travel = Math.max(0, duck.vs || 0) * dt; // 这一帧鸭子走过的距离：沿途铺开，高速时不分节
+  // 别人的拖尾减半，联机多人同屏不抢粒子名额
+  // 跑得越快发得越密，光带才不会被拉稀
+  const speed = Math.max(0, duck.vs || 0);
+  duck.trailClock = (duck.trailClock ?? 0) + dt * (trail.rate + speed * 13) * (duck.isPlayer ? 1 : 0.4);
+  const put = (back, side, height, options) => particles.emit(
+    duck.position.x - sin * back + cos * side, base + height, duck.position.z - cos * back - sin * side, options
+  );
+  for (; duck.trailClock >= 1; duck.trailClock--) {
+    const column = Math.floor(Math.random() * RAIN.columns) - (RAIN.columns - 1) / 2;
+    const back = (RAIN.near + Math.random() * RAIN.spread) * size + Math.random() * travel;
+    const options = trail.make();
+    const head = Math.random() < 0.14; // 每列偶尔一个发白的领头字符
+    if (head) options.color = '#e2ffe9';
+    options.size *= size * (head ? 1.2 : 1);
+    // 大厅里鸭子不前进：靠字符自己向后流并扇形展开，拉出长度，正面看也能从两侧露出来
+    const idle = !(duck.vs > 1);
+    const drift = idle ? RAIN.idleDrift : RAIN.drift;
+    const fan = column * RAIN.fan * (idle ? 1 : 0.3);
+    // 高速时尾端很快甩到镜头后面，寿命缩短，把粒子名额留给看得见的这一段
+    options.life *= idle ? 1.4 : 0.65;
+    options.vx = -sin * drift + cos * fan;
+    options.vz = -cos * drift - sin * fan;
+    // 深绿光带垫底，浅色水面上字符也跳得出来
+    if (Math.random() < 0.16) put(back + 0.2, column * 0.1, 0.12, { color: '#012b12', size: 1.15 * size, life: 0.7, alpha: 0.38, vx: options.vx, vz: options.vz });
+    put(back, column * RAIN.spacing * size, (RAIN.low + Math.random() * (RAIN.high - RAIN.low)) * size, options);
+  }
+}
+
 export function emitTrail(particles, duck, key, dt, time) {
   const trail = key && TRAILS[key];
   if (!trail) return;
+  if (trail.rain) {
+    emitCodeRain(particles, duck, trail, dt);
+    return;
+  }
   const sin = Math.sin(duck.heading);
   const cos = Math.cos(duck.heading);
   const size = duck.size;

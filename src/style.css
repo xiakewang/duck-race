@@ -674,3 +674,37 @@ body[data-online="1"] #spectate [data-speed], body[data-online="1"] #spectate .s
 .uid-card { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 12px; border-radius: 14px; background: #fff7d6; }
 .uid-card .uid { font-size: 24px; font-weight: 900; letter-spacing: 1px; user-select: all; }
 .uid-card small { flex-basis: 100%; }
+
+/* ---------------- 冲出护栏：抢救提示 ---------------- */
+#rescue { position: fixed; inset: 0; pointer-events: none; z-index: 19; }
+.rescue-edge { position: absolute; inset: 0; animation: rescue-blink 0.42s ease-in-out infinite alternate; }
+#rescue[data-side="left"] .rescue-edge { background: linear-gradient(90deg, rgba(255, 20, 40, 0.78), rgba(255, 20, 40, 0) 34%); box-shadow: inset 0 0 60px rgba(255, 20, 40, 0.7); }
+#rescue[data-side="right"] .rescue-edge { background: linear-gradient(270deg, rgba(255, 20, 40, 0.78), rgba(255, 20, 40, 0) 34%); box-shadow: inset 0 0 60px rgba(255, 20, 40, 0.7); }
+@keyframes rescue-blink { from { opacity: 0.55; } to { opacity: 1; } }
+.rescue-head { position: absolute; left: 50%; top: 20%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 18px 10px; border-radius: 16px; color: #fff; background: rgba(120, 8, 20, 0.86); border: 2px solid #fff; white-space: nowrap; max-width: calc(100vw - 20px); }
+.rescue-head strong { font-size: 22px; }
+#rescue-hint { font-size: 14px; font-weight: 800; }
+.rescue-bar { width: 220px; height: 9px; border-radius: 5px; background: rgba(255, 255, 255, 0.28); overflow: hidden; }
+.rescue-bar i { display: block; height: 100%; width: 0; background: #5dff8f; }
+.rescue-bar.time { height: 5px; }
+.rescue-bar.time i { background: #ffd23f; }
+#rescue-pad { position: absolute; top: 50%; width: 118px; height: 118px; margin-top: -40px; border-radius: 50%; font-size: 58px; line-height: 1; color: #fff; background: rgba(220, 20, 45, 0.88); border: 5px solid #fff; box-shadow: 0 0 28px rgba(255, 40, 60, 0.9); pointer-events: auto; touch-action: none; animation: rescue-nudge 0.4s ease-in-out infinite alternate; }
+#rescue[data-side="right"] #rescue-pad { left: max(22px, env(safe-area-inset-left)); }
+#rescue[data-side="left"] #rescue-pad { right: max(22px, env(safe-area-inset-right)); }
+#rescue.pulling #rescue-pad { background: #17a34a; box-shadow: 0 0 28px rgba(60, 255, 130, 0.9); }
+@keyframes rescue-nudge { to { scale: 1.12; } }
+body.clean-ui #rescue { display: none !important; }
+
+/* ---------------- 图鉴试穿：弹窗停靠右侧，左边看鸭 ---------------- */
+.card { cursor: pointer; }
+.card.previewing { border-color: #2f7fc4; box-shadow: 0 0 0 3px rgba(47, 127, 196, 0.35); }
+#modal.docked { display: block; pointer-events: none; }
+#modal.docked #modal-backdrop { display: none; }
+#modal.docked .modal-dialog { position: absolute; top: var(--top); bottom: var(--bottom); right: var(--right); width: min(410px, 50vw); max-height: none; pointer-events: auto; }
+body.codex-dock #lobby-br, body.codex-dock #lobby-tr, body.codex-dock #bgm-btn { display: none; }
+#preview-banner { position: absolute; left: calc(50% - var(--drawer-shift)); top: var(--top); transform: translateX(-50%); z-index: 18; max-width: calc(100vw - 2 * var(--drawer-shift) - 24px); padding: 7px 16px; border-radius: 999px; font-size: 13px; font-weight: 900; color: #fff; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: rgba(23, 50, 77, 0.88); border: 2px solid #fff; }
+body.codex-dock #lobby-tl { top: calc(var(--top) + 42px); }
+.note.bonus { color: #d9480f; font-weight: 900; opacity: 1; }
+@media (orientation: portrait) {
+  #modal.docked .modal-dialog { top: 50%; left: var(--left); width: auto; }
+}
