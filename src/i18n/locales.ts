@@ -28,9 +28,7 @@ export function toggleLang(): void {
 
 export const EN: Record<string, string> = {
   /* ---- 出界救回 / 图鉴试穿 / 任务结算 ---- */
-  '⚠️ 冲出护栏！': '⚠️ Over the rail!', '按住 A / ← 拉回来！': 'Hold A / ← to pull back!', '按住 D / → 拉回来！': 'Hold D / → to pull back!',
-  '向左猛倾手机，或按住左侧箭头！': 'Tilt hard left or hold the left arrow!', '向右猛倾手机，或按住右侧箭头！': 'Tilt hard right or hold the right arrow!',
-  '长按左侧箭头拉回来！': 'Hold the left arrow!', '长按右侧箭头拉回来！': 'Hold the right arrow!', '拉回河道': 'Pull back',
+  '⚠️ 冲出护栏！': '⚠️ Over the rail!', '向左猛倾手机拉回来！': 'Tilt hard left to pull back!', '向右猛倾手机拉回来！': 'Tilt hard right to pull back!', '拉回河道': 'Pull back',
   '🦆 极限救回！': '🦆 Clutch save!', '💦 落水了！回到赛道': '💦 Splash! Back on course',
   '图鉴预览中：{0}（未拥有）': 'Previewing: {0} (not owned)', '图鉴预览中：{0}（已拥有）': 'Previewing: {0} (owned)',
   '点任意卡片即可 3D 试穿，拖动左侧画面旋转查看。': 'Tap any card to try it on in 3D; drag the left view to rotate.',
@@ -41,7 +39,7 @@ export const EN: Record<string, string> = {
   '创建房间生成 6 位房间码，自定义人数与距离，房主发车。': 'Create a room to get a 6-digit code, set player count and distance; the host starts.',
   '拿一次前 5 名': 'Place top 5 once',
   '冲出护栏怎么办': 'Over the rail?',
-  '漂移太猛或被撞飞会翻出护栏，有 2.5 秒抢救时间：电脑按住反方向的 A/D 或 ←/→；手机向反方向大幅倾斜，或长按屏幕上的箭头。拉不回来就落水、回到赛道中间并减速。': 'Hard drifts or big hits can throw you over the rail. You have 2.5 s: on desktop hold the opposite A/D or ←/→; on mobile tilt hard the other way or hold the on-screen arrow. Fail and you splash back to the middle, slowed.',
+  '漂移太猛或被撞飞会翻出护栏：落水、回到赛道中间并减速。手机开启体感转向时有 2.5 秒抢救时间，向河道内大幅倾斜手机并坚持约 1 秒即可拉回来。': 'Hard drifts and knocks can throw you over the rail: you splash down, return to mid-river and slow down. With tilt steering on, you get 2.5 s to save it by tilting your phone hard back toward the river and holding about 1 s.',
   /* ---- 资产 ---- */
   '彩虹泡泡': 'Rainbow Bubbles', '烈焰火星': 'Ember Sparks', '金元宝': 'Gold Ingots', '荧光代码雨': 'Code Rain', '暗黑烟雾': 'Dark Smoke',
   '锦鲤七彩流光': 'Koi Prism', '星尘航迹': 'Stardust Wake', '赤金流光': 'Crimson Gold',

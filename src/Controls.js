@@ -201,10 +201,9 @@ export class TouchControls {
       if (Math.abs(this.vt) < 0.3) this.vt = 0;
       tilt = this.vt;
     }
-    // 救回要用大幅度倾斜；触屏则是长按对应半屏
-    input.pull = this.mode === 'gyro' && this.manualTilt === null
-      ? (Math.abs(tilt) >= RESCUE.tilt ? Math.sign(tilt) : 0)
-      : this.hold?.side ?? (this.manualTilt !== null && Math.abs(tilt) >= RESCUE.tilt ? Math.sign(tilt) : 0);
+    // 出界救回只认体感：大幅度向河道内倾斜
+    input.gyro = this.mode === 'gyro';
+    input.pull = input.gyro && Math.abs(tilt) >= RESCUE.tilt ? Math.sign(tilt) : 0;
     input.steer = steerFromTilt(tilt);
     autoDrift(this.state, tilt, this.race.player.vs);
     input.drift = this.state.on;

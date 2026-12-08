@@ -9,6 +9,7 @@ import { Particles, SHAPE } from './Particles.js';
 import { emitTrail, trailKeyOf } from './SpecialSkins.js';
 import { HazardsView } from './HazardsView.js';
 import { SkillFx } from './SkillFx.js';
+import { LightningFx } from './LightningFx.js';
 
 const DROPS = 480;
 const STREAKS = 26;
@@ -27,6 +28,7 @@ export class Effects {
     this.#createSwapFx(scene);
     this.particles = new Particles(scene);
     this.skillFx = new SkillFx(scene, track, this.particles);
+    this.lightning = new LightningFx(scene);
     this.soapGeometry = new RoundedBoxGeometry(1.5, 0.52, 1.0, 4, 0.24);
     this.soapMaterial = new THREE.MeshStandardMaterial({ color: '#ff9ccf', roughness: 0.12, emissive: '#ff3d9a', emissiveIntensity: 0.85 });
     this.soapPool = [];
@@ -274,6 +276,21 @@ export class Effects {
       return;
     }
     this.zaps.push({ chain: [from, ...targets], age: 0 });
+    // 每个目标头顶劈下一道雷，蓝白电火花四溅
+    for (const duck of targets) {
+      this.lightning.strike(duck);
+      for (let i = 0; i < 46; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const v = 3 + Math.random() * 9;
+        const forward = (duck.vs || 0) * 0.8;
+        this.particles.emit(duck.position.x, duck.position.y + 0.9, duck.position.z, {
+          color: pick(['#ffffff', '#9fe4ff', '#2f9dff', '#2f9dff']), shape: pick([SHAPE.orb, SHAPE.star, SHAPE.spark]),
+          size: 0.14 + Math.random() * 0.24, life: 0.35 + Math.random() * 0.45,
+          vx: Math.cos(a) * v + Math.sin(duck.heading) * forward, vy: 1 + Math.random() * 7, vz: Math.sin(a) * v + Math.cos(duck.heading) * forward,
+          gravity: 14, spin: 10
+        });
+      }
+    }
   }
 
   // 烈焰王者皇冠：冠顶持续向上飘散的火星
@@ -301,6 +318,7 @@ export class Effects {
   reset() {
     this.water.length = 0;
     this.zaps.length = 0;
+    this.lightning.reset();
     this.inks.length = 0;
     this.particles.clear();
     this.beam.count = 0;
@@ -457,12 +475,12 @@ export class Effects {
             const x = prev[0] + (next[0] - prev[0]) * t;
             const y = prev[1] + (next[1] - prev[1]) * t;
             const z = prev[2] + (next[2] - prev[2]) * t;
-            this.particles.draw(x, y, z, '#ffe93b', 0.3, SHAPE.glow, 1);
-            this.particles.draw(x, y, z, '#ffffff', 0.12, SHAPE.spark, 1);
+            this.particles.draw(x, y, z, '#2f9dff', 0.46, SHAPE.orb, 0.9);
+            this.particles.draw(x, y, z, '#ffffff', 0.2, SHAPE.spark, 1);
           }
           prev = next;
         }
-        this.particles.draw(b[0], b[1] + 0.3, b[2], '#fff46b', 1.1, SHAPE.star, 1);
+        this.particles.draw(b[0], b[1] + 0.3, b[2], '#bfeaff', 1.3, SHAPE.star, 1);
       }
     }
   }
@@ -512,6 +530,7 @@ export class Effects {
     }
     if (race.linked && !menu) this.#link(player, partner, time);
     this.#lightning(dt);
+    this.lightning.update(dt);
     this.skillFx.update(dt, time, race, race.view);
     this.#inkShots(dt);
     this.#swapFx(dt, time, race);

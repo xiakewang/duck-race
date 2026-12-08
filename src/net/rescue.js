@@ -1,4 +1,5 @@
-// 冲出护栏后的「手动救回」(纯函数，单机、联机客户端、Worker 共用)。
+// 冲出护栏后的「体感救回」(纯函数，单机、联机客户端、Worker 共用)。只有开着陀螺仪的手机有抢救机会，
+// 键盘和触屏模式冲出去就直接落水复位。
 // 物理坐标始终停在护栏内沿，“悬在栏外”只是画面偏移(见 Race.updateTransforms)，联机同步不会越界抖动。
 export const RESCUE = {
   time: 2.5,       // 抢救窗口(秒)
@@ -14,10 +15,9 @@ export const RESCUE = {
 
 export const startRescue = (side) => ({ side, t: RESCUE.time, progress: 0 });
 
-// input: { axis, pull, pad } 分别是键盘、体感/半屏长按、屏幕救援键的方向(-1/0/1)。返回 'saved' / 'fell' / null
+// input.pull：手机大幅倾斜的方向(-1/0/1)。返回 'saved' / 'fell' / null
 export function stepRescue(rescue, input, dt) {
-  const inward = -rescue.side;
-  const pulling = input.axis === inward || input.pull === inward || input.pad === inward;
+  const pulling = input.pull === -rescue.side;
   rescue.pulling = pulling;
   rescue.progress = Math.max(0, rescue.progress + (pulling ? dt : -dt * RESCUE.decay) / RESCUE.hold);
   if (rescue.progress >= 1 - 1e-9) return 'saved';

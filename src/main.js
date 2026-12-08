@@ -362,17 +362,6 @@ async function boot() {
   };
   document.getElementById('ctl-mode').addEventListener('click', toggleCtlMode);
   document.getElementById('lobby-ctl-mode').addEventListener('click', toggleCtlMode);
-  // 屏幕上的救援键：按住即向河道内发力(体感/触屏模式都可用，多指互不干扰)
-  const rescuePad = document.getElementById('rescue-pad');
-  const releasePad = () => (race.input.pad = 0);
-  rescuePad.addEventListener('pointerdown', (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    race.input.pad = Number(rescuePad.dataset.dir);
-    rescuePad.setPointerCapture(e.pointerId);
-  });
-  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) rescuePad.addEventListener(type, releasePad);
-  rescuePad.addEventListener('contextmenu', (e) => e.preventDefault());
 
   // 点技能键的事件不能冒泡到画布/其他层，否则会被当成按右半屏转向
   const castBtn = document.getElementById('cast-btn');
@@ -523,7 +512,6 @@ async function boot() {
       rig.orbitEnd();
     }
     race.input.target = null;
-    race.input.pad = 0;
     shiftHeld = false;
     touchDrift.held = false;
     updateDrift();
@@ -1166,6 +1154,7 @@ async function boot() {
       case 'fell':
         effects.splash(event.position, 60, 1.5);
         if (event.duck === player) {
+          raceHit = true;
           rig.shake(0.6);
           ui.toast('💦 落水了！回到赛道');
         }
@@ -1185,12 +1174,12 @@ async function boot() {
         }
         break;
       case 'zap':
-        if (near(event.from)) {
+        if (near(event.from) || event.targets.includes(player)) {
           effects.zap(event.from, event.targets);
-          for (const t of event.targets) effects.shockwave(t.position, { radius: 4, color: '#fff27a', amount: 14 });
+          for (const t of event.targets) effects.shockwave(t.position, { radius: 4, color: '#8fdcff', amount: 14 });
         }
         if (event.targets.includes(player)) {
-          rig.shake(0.5);
+          rig.shake(0.85);
           ui.toast('被电麻了！');
         }
         break;
@@ -1354,7 +1343,7 @@ async function boot() {
     const p = race.view;
     const racing = mode === 'race';
     updateTags();
-    ui.rescue(racing && !auto() ? race.player.rescue : null, touchOn ? controls.mode : 'keys');
+    ui.rescue(racing && !auto() ? race.player.rescue : null);
     ui.slime(racing ? Math.min(1, p.slimeK * 1.4) : 0);
     ui.speed(racing ? Math.max((p.boostMul - 1.18) / 0.45, p.kick * 1.25, race.river.floodK * 0.7) : 0);
     if (!racing || !p.drift) {

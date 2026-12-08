@@ -56,12 +56,12 @@ const MATERIALS = {
      totalEmissiveRadiance += vec3(0.35, 0.7, 1.0) * band * 0.9 + diffuseColor.rgb * 0.12 + vec3(0.3, 0.55, 1.0) * pow(facing, 2.5) * 0.7;`),
 
   // 錾花金甲
-  goldsaint: (time) => shaderMaterial('goldsaint', { color: '#ffd84d', roughness: 0.17, metalness: 0.9, clearcoat: 1, clearcoatRoughness: 0.08 }, time,
+  goldsaint: (time) => shaderMaterial('goldsaint', { color: '#ffe066', roughness: 0.14, metalness: 0.92, clearcoat: 1, clearcoatRoughness: 0.08 }, time,
     `float scale = abs(fract(vObj.y * 5.0 + 0.5 * abs(fract(vObj.x * 4.0 + vObj.z * 4.0) - 0.5)) - 0.5);
      diffuseColor.rgb *= 0.9 + 0.14 * smoothstep(0.02, 0.2, scale);
      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0, 0.78, 0.2), smoothstep(0.6, 0.8, fbm(vObj * 2.6)) * 0.5);`,
     `float sweep = smoothstep(0.86, 1.0, sin((vObj.y + vObj.x * 0.6) * 4.0 - uTime * 2.2));
-     totalEmissiveRadiance += vec3(1.0, 0.9, 0.55) * sweep * 0.65 + diffuseColor.rgb * 0.05 + vec3(1.0, 0.74, 0.2) * pow(facing, 3.0) * 0.55;
+     totalEmissiveRadiance += vec3(1.0, 0.9, 0.55) * sweep * 0.65 + diffuseColor.rgb * 0.05 + vec3(1.0, 0.74, 0.2) * pow(facing, 2.6) * 0.75;
      vec3 cell = floor(vObj * 11.0);
      float seed = h31(cell);
      float glint = step(0.9, seed) * smoothstep(0.34, 0.02, length(fract(vObj * 11.0) - 0.5));

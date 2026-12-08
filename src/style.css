@@ -688,7 +688,7 @@ body[data-online="1"] #spectate [data-speed], body[data-online="1"] #spectate .s
 .rescue-bar i { display: block; height: 100%; width: 0; background: #5dff8f; }
 .rescue-bar.time { height: 5px; }
 .rescue-bar.time i { background: #ffd23f; }
-#rescue-pad { position: absolute; top: 50%; width: 118px; height: 118px; margin-top: -40px; border-radius: 50%; font-size: 58px; line-height: 1; color: #fff; background: rgba(220, 20, 45, 0.88); border: 5px solid #fff; box-shadow: 0 0 28px rgba(255, 40, 60, 0.9); pointer-events: auto; touch-action: none; animation: rescue-nudge 0.4s ease-in-out infinite alternate; }
+#rescue-pad { position: absolute; top: 50%; width: 118px; height: 118px; margin-top: -40px; border-radius: 50%; font-size: 58px; line-height: 1; color: #fff; background: rgba(220, 20, 45, 0.88); border: 5px solid #fff; box-shadow: 0 0 28px rgba(255, 40, 60, 0.9); display: grid; place-items: center; animation: rescue-nudge 0.4s ease-in-out infinite alternate; }
 #rescue[data-side="right"] #rescue-pad { left: max(22px, env(safe-area-inset-left)); }
 #rescue[data-side="left"] #rescue-pad { right: max(22px, env(safe-area-inset-right)); }
 #rescue.pulling #rescue-pad { background: #17a34a; box-shadow: 0 0 28px rgba(60, 255, 130, 0.9); }

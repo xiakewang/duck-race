@@ -185,7 +185,7 @@ Object.assign(SKINS, {
   twinstar: special('双子星航鸭', '#b9cdf2', 'linear-gradient(135deg,#eef4ff 30%,#8fb4ff 55%,#3b5bd6 80%,#cfe0ff)', {
     hides: ['head', 'above'], lid: { color: '#7d93c9' }, beakMaterial: { color: '#dfe7f5', metalness: 0.9, roughness: 0.22, clearcoat: 1 }
   }),
-  goldsaint: special('黄金圣斗鸭', '#f5c542', 'linear-gradient(135deg,#fff3b0 20%,#f5c542 45%,#b8801a 70%,#ffe58a)', {
+  goldsaint: special('黄金圣斗鸭', '#ffe066', 'linear-gradient(135deg,#fff3b0 20%,#f5c542 45%,#b8801a 70%,#ffe58a)', {
     hides: ['head', 'above', 'neck'], lid: { color: '#e8b830', metalness: 0.9 }, beakMaterial: { color: '#ffe47a', metalness: 0.92, roughness: 0.18, clearcoat: 0.8 }
   })
 });

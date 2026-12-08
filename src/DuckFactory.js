@@ -687,9 +687,9 @@ function emissiveByColor(material, key, glsl, time, tint = '') {
 }
 
 // 指定专属反射环境(圣斗鸭整身与圣衣)：纯金属的亮度全靠反射
-function gild(material, environment) {
+function gild(material, environment, intensity = 1.12) {
   material.envMap = environment;
-  material.envMapIntensity = 1.12;
+  material.envMapIntensity = intensity;
   material.needsUpdate = true;
 }
 
@@ -935,7 +935,7 @@ export class DuckFactory {
       // 挂件材质用 userData.env 点名反射环境(金件映暖金、白金件映冷银)
       parts.root.traverse((node) => {
         const environment = this.assets[node.material?.userData.env];
-        if (environment) gild(node.material, environment);
+        if (environment) gild(node.material, environment, node.material.userData.intensity);
       });
       data.specials.set(id, parts);
       group.add(parts.root);

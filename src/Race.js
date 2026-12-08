@@ -360,18 +360,25 @@ export class Race {
     }
   }
 
-  // 只有手操中的玩家会悬在栏外等救；人机照旧弹回
+  // 只有手操中的玩家会冲出护栏(人机照旧弹回)。开着体感的悬在栏外等救，其余直接落水复位
   #startRescue(duck, side) {
     if (!duck.isPlayer || this.nature || duck.finishRank || duck.rescueCool > 0 || duck.giant > 0 || duck.shield > 0) return false;
-    duck.rescue = startRescue(side);
-    duck.l = side * (this.track.halfAt(duck.s) - RACE.duckRadius);
+    const half = this.track.halfAt(duck.s) - RACE.duckRadius;
+    duck.l = side * half;
     duck.vl = 0;
     duck.drift = duck.driftCharge = 0;
     duck.turbo = duck.nitro = duck.boost = duck.kick = duck.spinT = duck.frozen = duck.slow = 0;
     duck.boostMul = 1;
     duck.wobbleCooldown = 0;
     this.wobble(duck, 3.5);
-    this.events.push({ type: 'rescueStart', duck, side });
+    if (this.input.gyro) {
+      duck.rescue = startRescue(side);
+      this.events.push({ type: 'rescueStart', duck, side });
+    } else {
+      this.events.push({ type: 'fell', duck, position: duck.position.clone() });
+      duck.rescueCool = RESCUE.cool;
+      settleRescue(duck, side, false, half);
+    }
     return true;
   }
 

@@ -550,24 +550,31 @@ export class Online {
       const out = (body.impactDrift && body.impact > RESCUE.driftInto) || (knocked && body.impact > RESCUE.knockInto);
       if (!out || body.finished || body.hangCool > 0 || body.giant > 0 || body.shield > 0) return;
       const side = Math.sign(body.l) || 1;
-      player.rescue = startRescue(side);
-      body.hang = RESCUE.time + 1;
       body.hangCool = RESCUE.time + RESCUE.cool;
       body.spin = body.slow = 0;
       this.send({ t: 'hang' });
+      // 没开体感：当场按落水处理
+      if (!race.input.gyro) return this.#endRescue(side, false, half);
+      player.rescue = startRescue(side);
+      body.hang = RESCUE.time + 1;
       race.events.push({ type: 'rescueStart', duck: player, side });
       return;
     }
     const { side } = player.rescue;
     const result = body.finished ? 'saved' : stepRescue(player.rescue, race.input, dt);
-    if (!result) return;
+    if (result) this.#endRescue(side, result === 'saved', half);
+  }
+
+  #endRescue(side, saved, half) {
+    const { race, body } = this;
+    const player = race.player;
+    race.events.push({ type: saved ? 'rescued' : 'fell', duck: player, position: player.position.clone() });
     player.rescue = null;
     body.hang = 0;
-    settleRescue(body, side, result === 'saved', half);
+    settleRescue(body, side, saved, half);
     this.settleUntil = performance.now() + 800;
-    this.send({ t: 'rescue', ok: result === 'saved' });
+    this.send({ t: 'rescue', ok: saved });
     player.spring.trigger(3);
-    race.events.push({ type: result === 'saved' ? 'rescued' : 'fell', duck: player, position: player.position.clone() });
   }
 
   // 肥皂：抛出 0.5 秒落水，到时间消失；踩没踩中以服务器为准
