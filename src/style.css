@@ -452,6 +452,7 @@ body[data-nature="1"] .touch-only { display: none !important; }
 @keyframes auto-glow { 50% { box-shadow: 0 0 0 2px #ff9f1a, 0 0 22px #ffe066; } }
 body[data-nature="1"] .manual-only, body[data-nature="1"] #dock, body[data-nature="1"] #stamps { display: none !important; }
 body:not([data-nature="1"]) .nature-only { display: none !important; }
+body[data-spectator="1"] #spectate [data-cam="mine"] { display: none; }
 #spectate { position: absolute; left: 50%; bottom: var(--bottom); transform: translateX(-50%); display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 5px; padding: 6px 8px; width: max-content; max-width: calc(100% - 16px); }
 #spectate button { padding: 6px 10px; border-radius: 10px; font-size: 12px; font-weight: 800; background: #e3eef7; }
 #spectate button[aria-pressed="true"] { background: var(--ink); color: #fff; }

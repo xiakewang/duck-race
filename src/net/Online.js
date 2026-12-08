@@ -101,6 +101,7 @@ export class Online {
   #json(m) {
     if (m.t === 'welcome') {
       this.pid = m.pid;
+      this.spectator = Boolean(m.spectator);
       this.retries = 0;
       this.distance = m.distance;
       const rejoin = this.joined;

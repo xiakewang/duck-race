@@ -510,6 +510,7 @@ export class Effects {
     const trailing = race.net ? [player, ...race.ducks.filter((d) => d !== player && (d.trail || d.accessories.includes('flameCrown')) && Math.abs(d.s - race.view.s) < 20).slice(0, 6)] : [player, partner];
     for (const duck of trailing) {
       if (!duck || (menu && duck !== player)) continue;
+      if (duck.hidden) continue;
       this.#crownSparks(duck, dt);
       if (duck.trail || SKINS[duck.skin].special) emitTrail(this.particles, duck, trailKeyOf(duck), dt, time);
       else if (menu && Math.random() < dt * 8) {

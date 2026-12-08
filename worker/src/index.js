@@ -30,6 +30,7 @@ export default {
         if (path === '/api/health') return json({ ok: true, country: request.headers.get('CF-IPCountry') ?? request.cf?.country ?? '' });
         if (path === '/api/champion') return json({ champion: await hub.champion() });
         if (path === '/api/leaderboard') return json(await hub.leaderboard(bearer(request)));
+        if (path === '/api/drift') return json(await hub.driftStatus(bearer(request)));
         if (path === '/api/open') {
           const pool = { drift: 'g', classic: 'mc', brawl: 'mb' }[url.searchParams.get('mode')];
           return pool ? json({ room: await hub.openRoom(pool) }) : json({ error: 'not found' }, 404);

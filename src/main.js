@@ -428,7 +428,7 @@ async function boot() {
     if (auto() && spectate === 'pick' && mode !== 'menu') {
       // 点击切换观赛对象：点到哪只鸭看哪只，点空地则切到下一名
       const hit = pickDuckAt(e.clientX, e.clientY);
-      const order = race.ranking;
+      const order = race.ranking.filter((d) => !d.hidden);
       race.focus = hit ?? order[(order.indexOf(race.view) + 1) % order.length];
       return;
     }
@@ -711,6 +711,7 @@ async function boot() {
     mode = 'warmup';
     ui.setMode(mode);
     renderRoom();
+    if (session.mode === 'drift') loadDrift();
   }
 
   // 按房间距离搭联机赛场
@@ -739,9 +740,24 @@ async function boot() {
   }
   let arenaDistance = 0;
 
+  // 进大漂流时顺带拿上一场赛果，并把离线期间的奖励领回来
+  let driftInfo = null;
+  async function loadDrift() {
+    driftInfo = null;
+    try {
+      driftInfo = await api('drift');
+      await refreshSession();
+      if (net.notices.length) ui.toast(net.notices.splice(0).join(' · '));
+      renderRoom();
+    } catch {
+      // 拿不到就只显示报名状态
+    }
+  }
+
   function renderRoom() {
     if (!session || session.phase !== 'lobby') return;
     meta.room({
+      drift: driftInfo,
       mode: session.mode,
       code: session.room.slice(1),
       pid: session.pid,
@@ -764,6 +780,10 @@ async function boot() {
     onWelcome(m) {
       joinTries = 0;
       buildArena(m.distance);
+      // 观众没有自己的鸭：藏起占位的那只，镜头跟着赛场走
+      race.player.hidden = m.spectator;
+      document.body.dataset.spectator = m.spectator ? '1' : '0';
+      if (m.spectator) ui.toast('本场你没有报名，正在实时观战');
       renderRoom();
       if (m.phase === 'racing') {
         meta.hideRoom();
@@ -815,9 +835,9 @@ async function boot() {
         if (m.reward && !m.reward.finisher && !m.reward.top && !m.reward.champion) awards.push('今天的大漂流奖励已经领过啦');
       }
       const board = m.board.map((r) => ({ rank: r.rank, name: r.name, me: r.pid === pid }));
-      if (m.rank > board.length) board.push({ rank: m.rank, name: PLAYER.name, me: true });
+      if (!m.spectator && m.rank > board.length) board.push({ rank: m.rank, name: PLAYER.name, me: true });
       const title = kind === 'drift' ? '今日全球漂流排行榜' : rules.ranked ? '真人匹配排行' : '好友房排行';
-      const show = () => ui.showResult(m.rank, m.time, { board, awards, total: m.total, online: true, title });
+      const show = () => ui.showResult(m.rank, m.time, { board, awards, total: m.total, online: true, title, headline: m.spectator ? '观战结束' : '' });
       show();
       if (kind === 'private') return;
       // 奖励和积分记在服务器上：拉一次会话到账，提示文案只有这一份
@@ -857,6 +877,8 @@ async function boot() {
     arenaDistance = 0;
     meta.hideRoom();
     delete document.body.dataset.online;
+    delete document.body.dataset.spectator;
+    race.player.hidden = false;
     race.net = null;
     race.input.drift = false;
     swarm.clear();
@@ -1641,7 +1663,7 @@ async function boot() {
       // 联机没有鸭间碰撞：紧贴在自己身后的鸭会挡住镜头，不画
       const me = race.player;
       const shown = race.net ? race.ducks.filter((d) => d === focus || !(d.s < focus.s - 0.5 && focus.s - d.s < 9 && Math.abs(d.l - focus.l) < 2.2)) : race.ducks;
-      ducks.sync(shown, rig.camera, inMenu ? me.position : null, time, dt, innerHeight);
+      ducks.sync(me.hidden ? shown.filter((d) => d !== me) : shown, rig.camera, inMenu ? me.position : null, time, dt, innerHeight);
       shields.update(race.ducks, focus, time);
       if (session) {
         // 近景范围以镜头目标为中心(观战别人时自己可能在很远处)

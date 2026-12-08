@@ -452,8 +452,8 @@ export class UI {
   }
 
   // board: [{ rank, name, me }]，awards: 文案数组
-  showResult(rank, seconds, { board = null, awards = [], title = '本局排行', total = RACE.duckCount, online = false } = {}) {
-    $('result-rank').textContent = `第 ${rank} 名`;
+  showResult(rank, seconds, { board = null, awards = [], title = '本局排行', total = RACE.duckCount, online = false, headline = '' } = {}) {
+    $('result-rank').textContent = headline || `第 ${rank} 名`;
     $('result-time').textContent = `用时 ${seconds.toFixed(1)} 秒 · 共 ${total} 只鸭`;
     $('again-btn').textContent = online ? '返回大厅' : '再来一局';
     const boardEl = $('board');

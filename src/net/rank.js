@@ -51,6 +51,10 @@ export function nextOpening(at = Date.now()) {
   return today ?? midnight + 86400e3 + DRIFT_HOURS[0] * 3600e3;
 }
 
+// 每一场大漂流一个房间，房间名里就是开闸时刻(分钟)
+export const driftRoom = (opensAt) => `g${Math.round(opensAt / 60000)}`;
+export const driftOpensAt = (room) => Number(room.slice(1)) * 60000;
+
 // 任务/成就进度结算：真人匹配翻倍；单机练习设防刷门槛
 export const PRACTICE = { distance: 2400, field: 10 };
 export const MATCH_BONUS = 2;

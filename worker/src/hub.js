@@ -1,7 +1,7 @@
 // 全局单例：账号与游客档案、邀请、卡密、自选券、积分排行榜、大漂流奖励、房间码
 import { DurableObject } from 'cloudflare:workers';
 import { PACKS, PAID_SKINS, INVITE, CODE_ALPHABET, TEMP_REFS } from '../../src/catalog.js';
-import { RANKED, HALL, DRIFT_REWARD, TEMP_HOURS, dailyReward, serverDay, nextServerMidnight } from '../../src/net/rank.js';
+import { RANKED, HALL, DRIFT_REWARD, TEMP_HOURS, dailyReward, serverDay, nextServerMidnight, nextOpening, driftRoom } from '../../src/net/rank.js';
 import { cleanName } from '../../src/net/protocol.js';
 
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // 卡密与会话令牌
@@ -350,11 +350,23 @@ export class Hub extends DurableObject {
     p.owed = null;
   }
 
-  // list = [{ pid, top, champion }]，本局全部参赛者；三档奖励每人每天各一次
-  async driftAward(list, champion) {
+  // 开赛登记：这段时间点进大漂流的人去看这一场
+  async driftStarted(room, until) {
+    await this.store.put('drift:live', { room, until });
+  }
+
+  // 上一场赛果与本人名次
+  async driftStatus(token) {
+    const p = await this.#byToken(token);
+    const last = (await this.store.get('drift:last')) ?? null;
+    return { last, mine: last && p?.lastDrift?.at === last.at ? p.lastDrift : null };
+  }
+
+  // list = [{ pid, top, champion }](按名次排列的全部参赛者)；三档奖励每人每天各一次
+  async driftAward(list, champion, summary) {
     const day = serverDay();
     const granted = {};
-    for (const entry of list) {
+    for (const [i, entry] of list.entries()) {
       const p = await this.#load(entry.pid);
       if (!p) continue;
       const got = {
@@ -364,6 +376,7 @@ export class Hub extends DurableObject {
       };
       granted[entry.pid] = got;
       p.owed = null;
+      p.lastDrift = { at: summary.at, rank: i + 1 };
       if (!got.finisher && !got.top && !got.champion) {
         await this.#put(p);
         continue;
@@ -379,6 +392,8 @@ export class Hub extends DurableObject {
       await this.#put(p);
     }
     if (champion) await this.store.put('champion', { name: cleanName(champion.name), skin: champion.skin, date: day });
+    await this.store.put('drift:last', summary);
+    await this.store.delete('drift:live');
     return granted;
   }
 
@@ -390,6 +405,10 @@ export class Hub extends DurableObject {
   /* ---------------------------------------------------------------- 房间 */
 
   async openRoom(pool) {
+    if (pool === 'g') {
+      const live = await this.store.get('drift:live');
+      return live && Date.now() < live.until ? live.room : driftRoom(nextOpening());
+    }
     return `${pool}${(await this.store.get(`seq:${pool}`)) ?? 1}`;
   }
 

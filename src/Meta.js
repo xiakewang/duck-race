@@ -11,7 +11,7 @@ import {
 } from './profile.js';
 import { net, api, connect, login, logout, setPassword, knownPassword, suggestPassword, redeem, pickSkin, bindInvite, refreshSession } from './net/api.js';
 import { t } from './i18n/locales.ts';
-import { RANKED, MILESTONES, HALL, TEMP_HOURS, DRIFT_REWARD, DRIFT_TIMES, dailyReward } from './net/rank.js';
+import { RANKED, MILESTONES, HALL, TEMP_HOURS, DRIFT_REWARD, DRIFT_TIMES, dailyReward, nextOpening } from './net/rank.js';
 import { NET } from './net/sim.js';
 import { PRODUCTS, detectRegion, isPlaceholder } from './config/shop.ts';
 
@@ -499,9 +499,11 @@ export class Meta {
         `仅完赛且没挂机的前 30% 得分：第 1 名 ${RANKED.first}、前 5% ${RANKED.places[0][1]}、前 15% ${RANKED.places[1][1]}、前 30% ${RANKED.places[2][1]}(再乘系数)，其余 0 分。`),
       item('每日全球大漂流(零操作)',
         `固定 ${NET.driftDistance} 米。小鸭穿着各自的皮肤顺水漂流，道具与技能冷却好立即自动释放；可随时切换镜头看自己或任意选手。`,
-        `每天 ${DRIFT_TIMES.join(' 和 ')}(北京时间)开闸，到点时在房间里就发车。`,
-        '参与奖：开赛时在场即可(中途离开也算)，结算后随机解锁 1 个基础配色(已集齐则潮流焕新券 +1)。',
-        `名次奖要看到终点。前 10%：另得潮流焕新券 +${DRIFT_REWARD.topRefresh} 和 1 款基础配饰。第 1 名：全球锦鲤皇冠 + 潮流焕新券 +${DRIFT_REWARD.championRefresh}，并在大厅展示。`,
+        `每天 ${DRIFT_TIMES.join(' 和 ')}(北京时间)开闸。点进大漂流即锁定当期报名，离开或关掉网页鸭子照常参赛。`,
+        '开闸后进来可实时观战；赛果在下次进入大漂流时查看。',
+        '同一设备每场只算一个名额，以最后一次报名的账号为准。',
+        '参与奖：报名即可，结算后随机解锁 1 个基础配色(已集齐则潮流焕新券 +1)。',
+        `名次奖按最终名次发放，不必在线。前 10%：另得潮流焕新券 +${DRIFT_REWARD.topRefresh} 和 1 款基础配饰。第 1 名：全球锦鲤皇冠 + 潮流焕新券 +${DRIFT_REWARD.championRefresh}，并在大厅展示。`,
         '以上三档奖励每人每天各一次。大漂流不计日常任务与成就。'),
       item('单机练习', '和 AI 鸭练手，经典竞速或大乱斗任选，人数与距离可自定义。超过 1 万米自动变为超长自然漂流。', TASK_RULES, '练习赛不结算排位分，也不进积分日榜和总榜。'),
       item('冲出护栏怎么办', '寻常蹭到护栏会弹回河道。漂移太猛或被撞飞会翻出护栏：落水后立刻复位回赛道继续比赛，速度会降一截。'),
@@ -594,8 +596,26 @@ export class Meta {
 
   /* ---------------------------------------------------------------- 热身水域面板 */
 
+  // 大漂流报名面板：drift 是上一场赛果 { last, mine }
+  #driftPanel(title, data, drift, copy, leave) {
+    const hour = (at) => `${String(new Date(at + 8 * 3600e3).getUTCHours()).padStart(2, '0')}:00`;
+    const { last, mine } = drift ?? {};
+    return [
+      h('h2', {}, title),
+      h('strong', {}, '✅ 已成功报名本期漂流！'),
+      h('p.count', {}, `距开闸 ${clock(data.left ?? 0)}`),
+      h('p.note', {}, `可随时离开去玩其他模式，${hour(nextOpening())}(北京时间)开闸后回来观看你的鸭子冲刺`),
+      h('p.note', {}, `已报名 ${data.n} 人 · ${data.distance} 米零操作漂流`),
+      last && h('p.note', {}, mine
+        ? `上一场 ${hour(last.at)}：你的鸭子第 ${mine.rank} / ${last.total} 名`
+        : `上一场 ${hour(last.at)}：共 ${last.total} 只鸭`),
+      last && h('p.note', { 'data-no-i18n': '' }, last.board.slice(0, 3).map((name, i) => `${['🥇', '🥈', '🥉'][i]} ${name}`).join('  ')),
+      h('div.form-row', {}, copy, leave)
+    ].filter(Boolean);
+  }
+
   // data: 服务器的 lobby 消息；handlers: { leave, ready(v), config({distance,max}), start }
-  room({ mode, code, pid, data, handlers }) {
+  room({ mode, code, pid, data, drift, handlers }) {
     const panel = $('room-panel');
     panel.hidden = false;
     const isPrivate = mode === 'private';
@@ -609,6 +629,11 @@ export class Meta {
       return;
     }
 
+    if (mode === 'drift') {
+      panel.replaceChildren(...this.#driftPanel(title, data, drift, copy, leave));
+      return;
+    }
+
     if (!isPrivate) {
       const left = data.left;
       panel.replaceChildren(...[
@@ -616,13 +641,10 @@ export class Meta {
         h('strong', {}, `已集结 ${data.n} 人`),
         h('p.count', {}, left === null || left === undefined
           ? `等待玩家加入，还差 ${Math.max(1, NET.matchMin - data.n)} 人开始倒计时`
-          : mode === 'drift' ? `距开闸 ${clock(left)}` : `${Math.ceil(left / 1000)} 秒后发车`),
-        mode === 'drift' && h('p.note', {}, `每天 ${DRIFT_TIMES.join(' 和 ')}(北京时间)开闸，请保持页面打开。`),
-        h('p.note', {}, mode === 'drift'
-          ? `${data.distance} 米 · 零操作自然漂流，技能自动释放`
-          : `${data.distance} 米 · 手操排位 · 满 ${RANKED.min} 位独立玩家计分`),
+          : `${Math.ceil(left / 1000)} 秒后发车`),
+        h('p.note', {}, `${data.distance} 米 · 手操排位 · 满 ${RANKED.min} 位独立玩家计分`),
         h('div.form-row', {}, copy, leave)
-      ].filter(Boolean));
+      ]);
       return;
     }
 
