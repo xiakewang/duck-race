@@ -269,27 +269,34 @@ export class Effects {
     }
   }
 
-  // 从施放者依次连到目标的闪电链
-  zap(from, targets) {
+  // 从施放者依次连到目标的电链；目标脚下先预警，0.2 秒后紫雷劈下。onImpact 在劈中瞬间逐个回调
+  zap(from, targets, onImpact) {
     if (!targets.length) {
       this.zaps.push({ chain: [from], age: 0 });
       return;
     }
     this.zaps.push({ chain: [from, ...targets], age: 0 });
-    // 每个目标头顶劈下一道雷，蓝白电火花四溅
     for (const duck of targets) {
-      this.lightning.strike(duck);
-      for (let i = 0; i < 46; i++) {
-        const a = Math.random() * Math.PI * 2;
-        const v = 3 + Math.random() * 9;
-        const forward = (duck.vs || 0) * 0.8;
-        this.particles.emit(duck.position.x, duck.position.y + 0.9, duck.position.z, {
-          color: pick(['#ffffff', '#9fe4ff', '#2f9dff', '#2f9dff']), shape: pick([SHAPE.orb, SHAPE.star, SHAPE.spark]),
-          size: 0.14 + Math.random() * 0.24, life: 0.35 + Math.random() * 0.45,
-          vx: Math.cos(a) * v + Math.sin(duck.heading) * forward, vy: 1 + Math.random() * 7, vz: Math.sin(a) * v + Math.cos(duck.heading) * forward,
-          gravity: 14, spin: 10
-        });
-      }
+      this.lightning.strike(duck, (hit) => {
+        this.#zapBurst(hit);
+        onImpact?.(hit);
+      });
+    }
+  }
+
+  // 劈中：紫电冲击波 + 大片紫白电火花
+  #zapBurst(duck) {
+    this.shockwave(duck.position, { radius: 4.5, color: '#b45cff', amount: 14 });
+    const forward = (duck.vs || 0) * 0.8;
+    for (let i = 0; i < 54; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const v = 3 + Math.random() * 10;
+      this.particles.emit(duck.position.x, duck.position.y + 0.8, duck.position.z, {
+        color: pick(['#f5e6ff', '#c084fc', '#a855f7', '#9333ea', '#9333ea']), shape: pick([SHAPE.orb, SHAPE.star, SHAPE.spark]),
+        size: 0.14 + Math.random() * 0.26, life: 0.35 + Math.random() * 0.5,
+        vx: Math.cos(a) * v + Math.sin(duck.heading) * forward, vy: 1 + Math.random() * 8, vz: Math.sin(a) * v + Math.cos(duck.heading) * forward,
+        gravity: 14, spin: 10
+      });
     }
   }
 
@@ -475,12 +482,12 @@ export class Effects {
             const x = prev[0] + (next[0] - prev[0]) * t;
             const y = prev[1] + (next[1] - prev[1]) * t;
             const z = prev[2] + (next[2] - prev[2]) * t;
-            this.particles.draw(x, y, z, '#2f9dff', 0.46, SHAPE.orb, 0.9);
-            this.particles.draw(x, y, z, '#ffffff', 0.2, SHAPE.spark, 1);
+            this.particles.draw(x, y, z, '#9333ea', 0.4, SHAPE.orb, 0.85);
+            this.particles.draw(x, y, z, '#f5e6ff', 0.18, SHAPE.spark, 1);
           }
           prev = next;
         }
-        this.particles.draw(b[0], b[1] + 0.3, b[2], '#bfeaff', 1.3, SHAPE.star, 1);
+        this.particles.draw(b[0], b[1] + 0.3, b[2], '#d8b4fe', 1.2, SHAPE.star, 1);
       }
     }
   }

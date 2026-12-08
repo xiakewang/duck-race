@@ -1172,13 +1172,13 @@ async function boot() {
         break;
       case 'zap':
         if (near(event.from) || event.targets.includes(player)) {
-          effects.zap(event.from, event.targets);
-          for (const t of event.targets) effects.shockwave(t.position, { radius: 4, color: '#8fdcff', amount: 14 });
+          // 震屏跟着雷劈下的瞬间走：劈到自己重震，身边对手轻震
+          effects.zap(event.from, event.targets, (hit) => {
+            if (hit === player) rig.shake(0.85);
+            else if (Math.abs(hit.s - player.s) < 14) rig.shake(0.22);
+          });
         }
-        if (event.targets.includes(player)) {
-          rig.shake(0.85);
-          ui.toast('被电麻了！');
-        }
+        if (event.targets.includes(player)) ui.toast('被电麻了！');
         break;
       case 'miniBoost':
         effects.burst(event.duck);
