@@ -1,71 +1,136 @@
-// 紫色雷霆：0.2 秒预警蓄力 → 三层立体雷柱(白紫内芯/紫色电体/叠加电晕)+螺旋电弧+分叉
-// → 强闪光、双层电圈、鸭身残余电弧。几何与材质按对象池预分配，运行中只改顶点
+// 紫色雷霆：0.2 秒预警 → 中点位移生成的锯齿主雷 + 树枝分叉 → 水面横向电弧与扩散电圈 → 鸭身残余电弧
+// 所有电弧都是朝向镜头展开的丝带(顶点着色器里按屏幕走向挤出，折角锐利)，一道雷只画 3 次；按对象池复用
 import * as THREE from 'three';
 import { RACE } from './config.js';
 
 const POOL = 8;
 const WARN = 0.2;          // 落雷前兆
-const BOLT = 0.5;          // 雷柱持续
-const RESIDUE = 1.0;       // 鸭身残余电弧
-const LIFE = WARN + RESIDUE + 0.15;
-const HEIGHT = 15;
-const TRUNK = 16;          // 主干折点数
-const SPIRALS = 2, SPIRAL = 34;
-const FORKS = 5, FORK = 6;
-const GROUND = 5, GROUND_PTS = 6;
-const WRAPS = 3, WRAP = 12;
+const BOLT = 0.35;         // 雷柱持续
+const RESIDUE = 0.9;       // 鸭身残余电弧
+const LIFE = WARN + RESIDUE + 0.05;
+const HEIGHT = 17;
 const TAU = Math.PI * 2;
+const FLICKER = [1, 1, 0.3, 1, 0.65, 1, 0.15, 0.9, 0.4, 1, 0.25, 0.8];
 
-// 固定拓扑的管线束：每股点数和边数不变，更新时只写顶点
-function tubes(layout) {
-  let vertices = 0;
-  const index = [];
-  const strands = layout.map(([points, sides]) => {
-    const strand = { points, sides, start: vertices, path: Array.from({ length: points }, () => new THREE.Vector3()) };
-    for (let i = 0; i < points - 1; i++) {
-      for (let k = 0; k < sides; k++) {
-        const a = vertices + i * sides + k;
-        const b = vertices + i * sides + ((k + 1) % sides);
-        index.push(a, b, a + sides, b, b + sides, a + sides);
-      }
+// 每股的点数(中点位移要求 2^n+1)与股数
+const LAYOUT = { trunk: [65, 1], fork: [17, 6], twig: [9, 5], ground: [17, 6], ring: [45, 3], wrap: [17, 3] };
+
+const rand = (amount) => (Math.random() - 0.5) * 2 * amount;
+
+// 中点位移：对 [起, 终] 反复取中点并横向抖开，振幅逐级衰减。flat 为贴水面(不上下抖)
+function displace(out, from, to, amplitude, decay = 0.56, flat = false) {
+  const last = out.length - 1;
+  out[0].copy(from);
+  out[last].copy(to);
+  for (let step = last; step > 1; step >>= 1, amplitude *= decay) {
+    const half = step >> 1;
+    for (let i = half; i < last; i += step) {
+      out[i].addVectors(out[i - half], out[i + half]).multiplyScalar(0.5);
+      out[i].x += rand(amplitude);
+      out[i].z += rand(amplitude);
+      out[i].y += flat ? Math.abs(rand(amplitude * 0.12)) : rand(amplitude * 0.35);
     }
-    vertices += points * sides;
-    return strand;
-  });
+  }
+}
+
+const VERTEX = /* glsl */ `
+  attribute vec3 aPrev;
+  attribute vec3 aNext;
+  attribute float aSide;
+  attribute vec2 aShape; // x 半宽, y 透明度
+  varying float vSide;
+  varying float vAlpha;
+  void main() {
+    vec4 here = modelViewMatrix * vec4(position, 1.0);
+    vec4 prev = modelViewMatrix * vec4(aPrev, 1.0);
+    vec4 next = modelViewMatrix * vec4(aNext, 1.0);
+    vec2 s = here.xy / max(0.1, -here.z);
+    vec2 a = s - prev.xy / max(0.1, -prev.z);
+    vec2 b = next.xy / max(0.1, -next.z) - s;
+    a = length(a) > 1e-6 ? normalize(a) : normalize(b + vec2(1e-6));
+    b = length(b) > 1e-6 ? normalize(b) : a;
+    vec2 along = length(a + b) > 1e-3 ? normalize(a + b) : a;
+    vec2 normal = vec2(-along.y, along.x);
+    float miter = 1.0 / max(0.5, abs(dot(normal, vec2(-a.y, a.x))));
+    here.xy += normal * aSide * aShape.x * miter;
+    vSide = aSide;
+    vAlpha = aShape.y;
+    gl_Position = projectionMatrix * here;
+  }`;
+
+// 垫底层：半透明深紫，让电光在浅色天空和水面上也立得住
+const UNDERLAY = /* glsl */ `
+  uniform float uAlpha;
+  varying float vSide;
+  varying float vAlpha;
+  void main() {
+    float d = abs(vSide);
+    float body = pow(1.0 - d, 1.15);
+    gl_FragColor = vec4(0.3, 0.02, 0.62, min(0.92, body * 1.25) * vAlpha * uAlpha);
+  }`;
+
+// 发光层(叠加)：细锐白芯 → 浅紫 #D8B4FE → 电光紫 #9333EA → 全透明
+const GLOW = /* glsl */ `
+  uniform float uAlpha;
+  varying float vSide;
+  varying float vAlpha;
+  void main() {
+    float d = abs(vSide);
+    float core = 1.0 - smoothstep(0.08, 0.13, d);
+    vec3 color = mix(vec3(0.847, 0.706, 0.996), vec3(0.576, 0.2, 0.918), smoothstep(0.1, 0.36, d));
+    float halo = pow(1.0 - d, 2.0);
+    color = mix(color, vec3(1.0), core);
+    gl_FragColor = vec4(color, max(core, halo * 0.85) * vAlpha * uAlpha);
+  }`;
+
+function ribbonGeometry() {
+  const strands = {};
+  const index = [];
+  const sides = [];
+  let vertices = 0;
+  for (const [name, [points, count]] of Object.entries(LAYOUT)) {
+    strands[name] = Array.from({ length: count }, () => {
+      const strand = { start: vertices, path: Array.from({ length: points }, () => new THREE.Vector3()), base: null };
+      strand.base = strand.path.map((p) => p.clone());
+      for (let i = 0; i < points; i++) {
+        sides.push(-1, 1);
+        if (i === points - 1) continue;
+        const a = vertices + i * 2;
+        index.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+      }
+      vertices += points * 2;
+      return strand;
+    });
+  }
   const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(vertices * 3), 3).setUsage(THREE.DynamicDrawUsage));
+  const dynamic = (size) => new THREE.BufferAttribute(new Float32Array(vertices * size), size).setUsage(THREE.DynamicDrawUsage);
+  geometry.setAttribute('position', dynamic(3));
+  geometry.setAttribute('aPrev', dynamic(3));
+  geometry.setAttribute('aNext', dynamic(3));
+  geometry.setAttribute('aShape', dynamic(2));
+  geometry.setAttribute('aSide', new THREE.Float32BufferAttribute(sides, 1));
   geometry.setIndex(index);
   return { geometry, strands };
 }
 
-const tangent = new THREE.Vector3();
-const side = new THREE.Vector3();
-const up = new THREE.Vector3();
-
-// 把一股折线写成管子，radius(k) 给出沿线粗细(0 即隐藏)
-function write(geometry, strand, radius) {
-  const { path, sides, start, points } = strand;
-  const attribute = geometry.attributes.position;
-  const array = attribute.array;
-  let n = start * 3;
-  for (let i = 0; i < points; i++) {
-    tangent.subVectors(path[Math.min(points - 1, i + 1)], path[Math.max(0, i - 1)]).normalize();
-    side.set(Math.abs(tangent.y) > 0.9 ? 1 : 0, Math.abs(tangent.y) > 0.9 ? 0 : 1, 0).cross(tangent).normalize();
-    up.crossVectors(tangent, side);
-    const r = radius(i / (points - 1));
-    for (let k = 0; k < sides; k++) {
-      const a = (k / sides) * TAU;
-      const c = Math.cos(a) * r;
-      const s = Math.sin(a) * r;
-      array[n++] = path[i].x + side.x * c + up.x * s;
-      array[n++] = path[i].y + side.y * c + up.y * s;
-      array[n++] = path[i].z + side.z * c + up.z * s;
+// 写入一股丝带；width(k) 给半宽，0 即不可见
+function write(geometry, strand, width, alpha) {
+  const { path, start } = strand;
+  const { position, aPrev, aNext, aShape } = geometry.attributes;
+  const last = path.length - 1;
+  for (let i = 0; i <= last; i++) {
+    const half = alpha > 0 ? width(i / last) : 0;
+    const p = path[i];
+    const a = path[Math.max(0, i - 1)];
+    const b = path[Math.min(last, i + 1)];
+    for (let v = start + i * 2, n = v + 2; v < n; v++) {
+      position.setXYZ(v, p.x, p.y, p.z);
+      aPrev.setXYZ(v, a.x, a.y, a.z);
+      aNext.setXYZ(v, b.x, b.y, b.z);
+      aShape.setXY(v, half, alpha);
     }
   }
-  attribute.needsUpdate = true;
 }
-
-const jitter = (amount) => (Math.random() - 0.5) * amount;
 
 function flashTexture() {
   const canvas = document.createElement('canvas');
@@ -73,77 +138,55 @@ function flashTexture() {
   const g = canvas.getContext('2d');
   const glow = g.createRadialGradient(64, 64, 0, 64, 64, 64);
   glow.addColorStop(0, 'rgba(255,255,255,1)');
-  glow.addColorStop(0.22, 'rgba(245,230,255,0.95)');
-  glow.addColorStop(0.55, 'rgba(168,85,247,0.55)');
+  glow.addColorStop(0.16, 'rgba(255,255,255,0.95)');
+  glow.addColorStop(0.36, 'rgba(216,180,254,0.75)');
+  glow.addColorStop(0.65, 'rgba(147,51,234,0.35)');
   glow.addColorStop(1, 'rgba(147,51,234,0)');
   g.fillStyle = glow;
   g.fillRect(0, 0, 128, 128);
+  // 四道锐利的放射芒
+  g.fillStyle = 'rgba(255,255,255,0.9)';
+  for (const [dx, dy] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
+    g.beginPath();
+    g.moveTo(64 + dx * 63, 64 + dy * 63);
+    g.lineTo(64 + dy * 3, 64 - dx * 3);
+    g.lineTo(64 - dy * 3, 64 + dx * 3);
+    g.fill();
+  }
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   return texture;
 }
 
-const flat = (color, extra = {}) =>
-  new THREE.MeshBasicMaterial({ color, transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false, ...extra });
-
-// 边缘带锯齿的电圈
-function jaggedRing() {
-  const ring = new THREE.RingGeometry(0.8, 1, 48, 1);
-  const position = ring.attributes.position;
-  const bumps = Array.from({ length: 48 }, () => 1 + jitter(0.3));
-  for (let i = 0; i < position.count; i++) {
-    const k = bumps[(i % 49) % 48];
-    position.setXY(i, position.getX(i) * k, position.getY(i) * k);
-  }
-  return ring.rotateX(-Math.PI / 2);
-}
+const from = new THREE.Vector3();
+const to = new THREE.Vector3();
 
 export class LightningFx {
   constructor(scene) {
     const texture = flashTexture();
-    const ring = jaggedRing();
-    const disc = new THREE.CircleGeometry(1, 28).rotateX(-Math.PI / 2);
-    const arcLayout = [
-      ...Array(SPIRALS).fill([SPIRAL, 3]), ...Array(FORKS).fill([FORK, 3]),
-      ...Array(GROUND).fill([GROUND_PTS, 3]), ...Array(WRAPS).fill([WRAP, 3])
-    ];
-
     this.strikes = Array.from({ length: POOL }, () => {
       const group = new THREE.Group();
       group.visible = false;
-      // 主雷柱三层套管共用一条折线
-      const trunks = [
-        { color: '#f5e6ff', width: 1, order: 9, extra: {} },
-        { color: '#9333ea', width: 2.5, order: 8, extra: { opacity: 0.62 } },
-        { color: '#a855f7', width: 4.8, order: 7, extra: { opacity: 0.45, blending: THREE.AdditiveBlending } }
-      ].map(({ color, width, order, extra }) => {
-        const { geometry, strands } = tubes([[TRUNK, 6]]);
-        const mesh = new THREE.Mesh(geometry, flat(color, extra));
+      const { geometry, strands } = ribbonGeometry();
+      const uniforms = { uAlpha: { value: 1 } };
+      const layer = (fragmentShader, blending, order) => {
+        const mesh = new THREE.Mesh(geometry, new THREE.ShaderMaterial({
+          uniforms, vertexShader: VERTEX, fragmentShader, blending, transparent: true, depthWrite: false, side: THREE.DoubleSide
+        }));
         mesh.renderOrder = order;
-        return { mesh, strand: strands[0], width, opacity: extra.opacity ?? 1 };
-      });
-      const bundle = tubes(arcLayout);
-      const arcs = new THREE.Mesh(bundle.geometry, flat('#b45cff'));
-      arcs.renderOrder = 10;
-      const flash = new THREE.Sprite(new THREE.SpriteMaterial({
-        map: texture, transparent: true, depthWrite: false, depthTest: false, toneMapped: false
-      }));
-      flash.renderOrder = 11;
-      const scorch = new THREE.Mesh(disc, flat('#1e0838'));
-      const halo = new THREE.Mesh(ring, flat('#9333ea'));
-      const wave = new THREE.Mesh(ring, flat('#e9d5ff'));
-      for (const mesh of [...trunks.map((t) => t.mesh), arcs, flash, scorch, halo, wave]) {
         mesh.frustumCulled = false;
         group.add(mesh);
-      }
-      scene.add(group);
-      let n = 0;
-      const take = (count) => bundle.strands.slice(n, (n += count));
-      return {
-        group, trunks, arcs, flash, scorch, halo, wave,
-        spirals: take(SPIRALS), forks: take(FORKS), ground: take(GROUND), wraps: take(WRAPS),
-        duck: null, age: LIFE, frame: -1, hit: true, onHit: null
       };
+      layer(UNDERLAY, THREE.NormalBlending, 8);
+      layer(GLOW, THREE.AdditiveBlending, 9);
+      const flash = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: texture, transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending, toneMapped: false
+      }));
+      flash.renderOrder = 10;
+      flash.frustumCulled = false;
+      group.add(flash);
+      scene.add(group);
+      return { group, geometry, strands, uniforms, flash, duck: null, age: LIFE, frame: 0, hit: true, onHit: null };
     });
   }
 
@@ -152,8 +195,9 @@ export class LightningFx {
     const bolt = this.strikes.find((b) => b.group.visible && b.duck === duck)
       ?? this.strikes.find((b) => !b.group.visible)
       ?? this.strikes.reduce((a, b) => (b.age > a.age ? b : a));
-    Object.assign(bolt, { duck, onHit, age: 0, frame: -1, hit: false });
+    Object.assign(bolt, { duck, onHit, age: 0, frame: 0, hit: false });
     bolt.group.visible = true;
+    this.#plan(bolt);
     this.#pose(bolt);
   }
 
@@ -169,9 +213,10 @@ export class LightningFx {
     for (const bolt of this.strikes) {
       if (!bolt.group.visible) continue;
       bolt.age += dt;
+      bolt.frame++;
       if (!bolt.hit && bolt.age >= WARN) {
         bolt.hit = true;
-        bolt.frame = -1;
+        bolt.frame = 0;
         bolt.onHit?.(bolt.duck);
       }
       if (bolt.age >= LIFE) bolt.group.visible = false;
@@ -179,140 +224,131 @@ export class LightningFx {
     }
   }
 
-  #pose(bolt) {
-    const { age, duck, group, trunks, arcs, flash, scorch, halo, wave } = bolt;
-    group.position.copy(duck.position);
-    const floor = (duck.waterY ?? duck.position.y) - duck.position.y + 0.16;
-    const since = age - WARN; // 负数 = 预警阶段
-    const striking = since >= 0 && since < BOLT;
-    // 高频抖动：每 1/30 秒重排一次折线
-    const frame = Math.floor(age * 30);
-    if (frame !== bolt.frame) {
-      bolt.frame = frame;
-      this.#shape(bolt, since, floor, (duck.size || 1) * RACE.visualScale);
-    }
-
-    const blink = since < BOLT * 0.6 || frame % 2 === 0 ? 1 : 0.3;
-    const fade = since < BOLT * 0.6 ? 1 : Math.max(0, (BOLT - since) / (BOLT * 0.4));
-    for (const trunk of trunks) {
-      trunk.mesh.visible = striking;
-      trunk.mesh.material.opacity = trunk.opacity * blink * (0.35 + 0.65 * fade);
-    }
-    arcs.material.opacity = since < RESIDUE - 0.25 ? 1 : Math.max(0, (RESIDUE - since) * 4);
-
-    const burst = since < 0 ? 0 : Math.max(0, 1 - since / 0.3);
-    flash.visible = burst > 0;
-    flash.position.y = 0.9;
-    flash.scale.setScalar(4.5 + 4.5 * Math.min(1, since / 0.07));
-    flash.material.opacity = burst;
-
-    scorch.visible = since >= 0;
-    scorch.position.y = floor - 0.05;
-    scorch.scale.setScalar(1.8);
-    scorch.material.opacity = Math.max(0, 0.55 * (1 - since / RESIDUE));
-
-    halo.position.y = wave.position.y = floor;
-    if (since < 0) {
-      // 预警圈快速收缩
-      const k = age / WARN;
-      halo.visible = wave.visible = true;
-      halo.scale.setScalar(4.2 - 3.3 * k);
-      wave.scale.setScalar(2.7 - 2.1 * k);
-      halo.material.opacity = wave.material.opacity = 0.35 + 0.65 * k;
-      halo.rotation.y = -age * 14;
-      wave.rotation.y = age * 18;
-      return;
-    }
-    for (const [mesh, delay, reach] of [[halo, 0, 6.5], [wave, 0.14, 4.6]]) {
-      const k = Math.min(1, Math.max(0, since - delay) / 0.6);
-      mesh.visible = k > 0 && k < 1;
-      mesh.scale.setScalar(0.6 + reach * Math.sqrt(k));
-      mesh.rotation.y = age * 5;
-      mesh.material.opacity = 1 - k * k;
-    }
+  // 每次落雷生成一棵固定的“电树”，持续期间只在它上面抽搐
+  #plan(bolt) {
+    const { trunk, fork, twig } = bolt.strands;
+    const duck = bolt.duck;
+    const floor = (duck.waterY ?? duck.position.y) - duck.position.y + 0.25;
+    bolt.floor = floor;
+    from.set(rand(2.5), HEIGHT, rand(2.5));
+    to.set(0, floor, 0);
+    displace(trunk[0].base, from, to, 2.1, 0.58);
+    const forks = 4 + Math.floor(Math.random() * 3);
+    fork.forEach((strand, n) => {
+      strand.on = n < forks;
+      // 从主干中上段的拐点劈出，斜向下撕开
+      const root = trunk[0].base[6 + Math.floor(((n + Math.random()) / fork.length) * 46)];
+      const angle = (n / forks) * TAU + rand(0.7);
+      const reach = 2 + Math.random() * 2.8;
+      from.copy(root);
+      to.set(root.x + Math.cos(angle) * reach, Math.max(floor, root.y - 1.4 - Math.random() * 2.6), root.z + Math.sin(angle) * reach);
+      displace(strand.base, from, to, reach * 0.26);
+    });
+    twig.forEach((strand, n) => {
+      const parent = fork[n % forks].base;
+      const root = parent[4 + Math.floor(Math.random() * 9)];
+      from.copy(root);
+      to.set(root.x + rand(1.5), Math.max(floor, root.y - Math.random() * 1.6), root.z + rand(1.5));
+      displace(strand.base, from, to, 0.35);
+    });
   }
 
-  #shape(bolt, since, floor, size) {
-    const { trunks, arcs, spirals, forks, ground, wraps } = bolt;
+  #pose(bolt) {
+    const { age, duck, group, uniforms, flash, frame } = bolt;
+    group.position.copy(duck.position);
+    const since = age - WARN; // 负数 = 预警阶段
+    // 每隔 2 帧重新抽搐一次并换一档亮度
+    if (frame % 2 === 0) this.#shape(bolt, since, (duck.size || 1) * RACE.visualScale);
+    uniforms.uAlpha.value = since >= 0 && since < BOLT ? FLICKER[(frame >> 1) % FLICKER.length] : 1;
+
+    const burst = since < 0 ? 0 : Math.max(0, 1 - since / 0.2);
+    flash.visible = burst > 0;
+    flash.position.y = 0.8;
+    flash.scale.setScalar(2.6 + 2.8 * Math.min(1, since / 0.05));
+    flash.material.opacity = burst * (frame % 4 < 2 ? 1 : 0.7);
+  }
+
+  #shape(bolt, since, size) {
+    const { geometry, strands, floor } = bolt;
     const striking = since >= 0 && since < BOLT;
-    const hide = () => 0;
-    const trunk = trunks[0].strand.path;
-    if (striking) {
-      trunk.forEach((p, i) => {
-        const k = i / (TRUNK - 1); // 0 水面 → 1 云端
-        const sway = i === 0 ? 0 : 0.95;
-        p.set(jitter(sway), floor + k * (HEIGHT - floor), jitter(sway));
-      });
-      // 云端粗、水面细
-      for (const { mesh, strand, width } of trunks) {
-        strand.path.forEach((p, i) => p.copy(trunk[i]));
-        write(mesh.geometry, strand, (k) => (0.055 + 0.1 * k) * width);
+    const tail = since < BOLT * 0.6 ? 1 : Math.max(0, (BOLT - since) / (BOLT * 0.4));
+    // 在固定骨架上抖动顶点；两端钉住
+    const twitch = (strand, amount) => strand.path.forEach((p, i) => {
+      p.copy(strand.base[i]);
+      if (i > 0 && i < strand.path.length - 1) {
+        p.x += rand(amount);
+        p.y += rand(amount * 0.5);
+        p.z += rand(amount);
       }
+    });
+
+    const trunk = strands.trunk[0];
+    twitch(trunk, 0.14);
+    write(geometry, trunk, (k) => 1.8 - 0.9 * k, striking ? 0.3 + 0.7 * tail : 0);
+    for (const strand of strands.fork) {
+      twitch(strand, 0.16);
+      write(geometry, strand, (k) => 0.85 * (1 - k), striking && strand.on ? tail : 0);
+    }
+    for (const strand of strands.twig) {
+      twitch(strand, 0.1);
+      write(geometry, strand, (k) => 0.38 * (1 - k), striking ? tail : 0);
     }
 
-    // 螺旋缠绕电弧
-    spirals.forEach((strand, n) => {
-      if (striking) {
-        strand.path.forEach((p, i) => {
-          const k = i / (SPIRAL - 1);
-          const at = k * (TRUNK - 1);
-          const low = Math.floor(at);
-          p.lerpVectors(trunk[low], trunk[Math.min(TRUNK - 1, low + 1)], at - low);
-          const a = k * TAU * 5 + (n * TAU) / SPIRALS - since * 30;
-          const r = 0.55 + jitter(0.2);
-          p.x += Math.cos(a) * r;
-          p.z += Math.sin(a) * r;
-        });
+    // 水面横向电弧：预警时从外向脚下收拢，劈中瞬间向四周窜开
+    const crawling = since < 0.4;
+    strands.ground.forEach((strand, n) => {
+      if (crawling) {
+        const angle = (n / strands.ground.length) * TAU + rand(0.35);
+        const reach = since < 0 ? 3.2 - 2 * ((since + WARN) / WARN) : 2 + 4.2 * Math.min(1, since / 0.16);
+        from.set(Math.cos(angle) * 0.3, floor, Math.sin(angle) * 0.3);
+        to.set(Math.cos(angle) * reach, floor, Math.sin(angle) * reach);
+        displace(strand.path, from, to, reach * 0.17, 0.6, true);
       }
-      write(arcs.geometry, strand, striking ? () => 0.035 : hide);
+      const alpha = since < 0 ? 0.8 : Math.max(0, 1 - since / 0.4);
+      write(geometry, strand, (k) => (since < 0 ? 0.26 : 0.52) * (1 - k), crawling ? alpha : 0);
     });
 
-    // 四周劈开的支流
-    forks.forEach((strand, n) => {
-      if (striking) {
-        const from = trunk[2 + Math.floor(Math.random() * (TRUNK - 5))];
-        const angle = (n / FORKS) * TAU + jitter(1.4);
-        strand.path[0].copy(from);
-        for (let i = 1; i < FORK; i++) {
-          const prev = strand.path[i - 1];
-          strand.path[i].set(
-            prev.x + Math.cos(angle) * 0.55 + jitter(0.7),
-            Math.max(floor, prev.y - 0.4 + jitter(0.8)),
-            prev.z + Math.sin(angle) * 0.55 + jitter(0.7)
-          );
+    // 电流波纹圈：预警时一圈快速收缩，劈中后三圈接连扩散
+    strands.ring.forEach((strand, n) => {
+      let radius = 0;
+      let alpha = 0;
+      if (since < 0) {
+        radius = 4 - 3 * ((since + WARN) / WARN);
+        alpha = n === 0 ? 0.9 : 0;
+      } else {
+        const k = (since - n * 0.09) / 0.45;
+        if (k > 0 && k < 1) {
+          radius = 0.7 + (6.4 - n * 1.1) * Math.sqrt(k);
+          alpha = 1 - k * k;
         }
       }
-      write(arcs.geometry, strand, striking ? (k) => 0.075 * (1 - k) + 0.006 : hide);
-    });
-
-    // 水面跳动电弧：预警时向脚下聚拢，命中后向外窜一小会
-    const crawling = since < 0.25;
-    ground.forEach((strand, n) => {
-      if (crawling) {
-        const angle = (n / GROUND) * TAU + jitter(1);
-        const reach = since < 0 ? 2.8 - 1.6 * ((since + WARN) / WARN) : 2.4 + since * 8;
+      if (alpha > 0) {
+        const last = strand.path.length - 1;
         strand.path.forEach((p, i) => {
-          const r = 0.35 + (reach * i) / (GROUND_PTS - 1);
-          p.set(Math.cos(angle) * r + jitter(0.45), floor + Math.abs(jitter(0.5)), Math.sin(angle) * r + jitter(0.45));
+          const a = ((i % last) / last) * TAU;
+          const r = radius * (1 + (i % 2 ? 0.07 : -0.07) + rand(0.05));
+          p.set(Math.cos(a) * r, floor, Math.sin(a) * r);
         });
+        strand.path[last].copy(strand.path[0]);
       }
-      write(arcs.geometry, strand, crawling ? (k) => 0.05 * (1 - k) + 0.012 : hide);
+      write(geometry, strand, () => 0.36, alpha);
     });
 
     // 鸭身残余电弧
-    const clinging = since >= 0 && since < RESIDUE;
-    wraps.forEach((strand, n) => {
+    const clinging = since >= BOLT * 0.5 && since < RESIDUE;
+    strands.wrap.forEach((strand, n) => {
       if (clinging) {
-        const tilt = jitter(1.6);
-        const start = Math.random() * TAU;
-        const height = (0.25 + (n / WRAPS) * 0.8) * size;
-        strand.path.forEach((p, i) => {
-          const a = start + (i / (WRAP - 1)) * TAU * 0.75;
-          const r = (0.78 - n * 0.13 + jitter(0.22)) * size;
-          p.set(Math.cos(a) * r, height + Math.sin(a - start) * tilt * 0.3 * size + jitter(0.16), Math.sin(a) * r);
-        });
+        const a = Math.random() * TAU;
+        const b = a + 1.8 + Math.random() * 1.6;
+        const r = 0.72 * size;
+        from.set(Math.cos(a) * r, (0.2 + n * 0.35 + Math.random() * 0.2) * size, Math.sin(a) * r);
+        to.set(Math.cos(b) * r, (0.2 + Math.random() * 1.1) * size, Math.sin(b) * r);
+        displace(strand.path, from, to, 0.42 * size, 0.6);
       }
-      write(arcs.geometry, strand, clinging ? (k) => 0.034 * Math.sin(Math.PI * k) + 0.006 : hide);
+      const alpha = Math.min(1, (RESIDUE - since) * 3);
+      write(geometry, strand, (k) => 0.24 * Math.sin(Math.PI * k) + 0.03, clinging ? alpha : 0);
     });
+
+    for (const name of ['position', 'aPrev', 'aNext', 'aShape']) geometry.attributes[name].needsUpdate = true;
   }
 }

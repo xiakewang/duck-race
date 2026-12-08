@@ -269,13 +269,12 @@ export class Effects {
     }
   }
 
-  // 从施放者依次连到目标的电链；目标脚下先预警，0.2 秒后紫雷劈下。onImpact 在劈中瞬间逐个回调
+  // 目标脚下先预警，0.2 秒后紫雷劈下。onImpact 在劈中瞬间逐个回调
   zap(from, targets, onImpact) {
     if (!targets.length) {
       this.zaps.push({ chain: [from], age: 0 });
       return;
     }
-    this.zaps.push({ chain: [from, ...targets], age: 0 });
     for (const duck of targets) {
       this.lightning.strike(duck, (hit) => {
         this.#zapBurst(hit);
@@ -284,15 +283,14 @@ export class Effects {
     }
   }
 
-  // 劈中：紫电冲击波 + 大片紫白电火花
+  // 劈中：大片紫白电火花
   #zapBurst(duck) {
-    this.shockwave(duck.position, { radius: 4.5, color: '#b45cff', amount: 14 });
     const forward = (duck.vs || 0) * 0.8;
     for (let i = 0; i < 54; i++) {
       const a = Math.random() * Math.PI * 2;
       const v = 3 + Math.random() * 10;
       this.particles.emit(duck.position.x, duck.position.y + 0.8, duck.position.z, {
-        color: pick(['#f5e6ff', '#c084fc', '#a855f7', '#9333ea', '#9333ea']), shape: pick([SHAPE.orb, SHAPE.star, SHAPE.spark]),
+        color: pick(['#f5e6ff', '#c084fc', '#a855f7', '#9333ea', '#9333ea']), shape: pick([SHAPE.star, SHAPE.spark, SHAPE.spark]),
         size: 0.14 + Math.random() * 0.26, life: 0.35 + Math.random() * 0.5,
         vx: Math.cos(a) * v + Math.sin(duck.heading) * forward, vy: 1 + Math.random() * 8, vz: Math.sin(a) * v + Math.cos(duck.heading) * forward,
         gravity: 14, spin: 10
