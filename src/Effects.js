@@ -276,6 +276,28 @@ export class Effects {
     this.zaps.push({ chain: [from, ...targets], age: 0 });
   }
 
+  // 烈焰王者皇冠：冠顶持续向上飘散的火星
+  #crownSparks(duck, dt) {
+    if (!duck.accessories.includes('flameCrown') || (SKINS[duck.skin].hides?.includes('head') && !duck.bare)) return;
+    duck.sparkClock = (duck.sparkClock ?? 0) + dt * (duck.isPlayer ? 22 : 9);
+    const size = duck.size * V;
+    const sin = Math.sin(duck.heading);
+    const cos = Math.cos(duck.heading);
+    const speed = Math.max(0, duck.vs || 0) * 0.92; // 跟着鸭子走，高速时不会甩成一条线
+    for (; duck.sparkClock >= 1; duck.sparkClock--) {
+      const x = rand(0.5) * size;
+      const z = (0.2 + rand(0.5)) * size;
+      this.particles.emit(
+        duck.position.x + sin * z + cos * x, duck.position.y + (1.75 + Math.random() * 0.2) * size, duck.position.z + cos * z - sin * x,
+        {
+          color: Math.random() < 0.5 ? '#ff4a00' : '#ffb000', shape: Math.random() < 0.7 ? SHAPE.orb : SHAPE.star,
+          size: (0.05 + Math.random() * 0.07) * size, life: 0.7 + Math.random() * 0.5,
+          vx: sin * speed + rand(0.35), vy: 0.7 + Math.random() * 0.9, vz: cos * speed + rand(0.35), spin: 4
+        }
+      );
+    }
+  }
+
   reset() {
     this.water.length = 0;
     this.zaps.length = 0;
@@ -462,9 +484,10 @@ export class Effects {
     // 特别皮肤尾流(选装界面里也播放，方便预览)；普通皮肤在大厅也散发微光水泡拖尾
     const { player, partner } = race;
     // 联机时附近带拖尾的对手也看得见(最多 6 只)
-    const trailing = race.net ? [player, ...race.ducks.filter((d) => d !== player && d.trail && Math.abs(d.s - race.view.s) < 20).slice(0, 6)] : [player, partner];
+    const trailing = race.net ? [player, ...race.ducks.filter((d) => d !== player && (d.trail || d.accessories.includes('flameCrown')) && Math.abs(d.s - race.view.s) < 20).slice(0, 6)] : [player, partner];
     for (const duck of trailing) {
       if (!duck || (menu && duck !== player)) continue;
+      this.#crownSparks(duck, dt);
       if (duck.trail || SKINS[duck.skin].special) emitTrail(this.particles, duck, trailKeyOf(duck), dt, time);
       else if (menu && Math.random() < dt * 8) {
         const sin = Math.sin(duck.heading);

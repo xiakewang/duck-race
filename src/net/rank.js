@@ -20,7 +20,8 @@ export function pointsFor(rank, n) {
 // 每日积分榜次日结算
 export const TEMP_HOURS = 24;
 export function dailyReward(rank) {
-  if (rank === 1) return { vouchers: 1, refresh: 0, temp: ['acc:flameCrown', 'trail:crimson'] };
+  // 限时外观向下兼容：第 1 名同时算进前 10，一并发白银战翼
+  if (rank === 1) return { vouchers: 1, refresh: 0, temp: ['acc:flameCrown', 'trail:crimson', 'acc:silverWings'] };
   if (rank <= 10) return { vouchers: 0, refresh: 3, temp: ['acc:silverWings'] };
   if (rank <= RANKED.board) return { vouchers: 0, refresh: 1, temp: [] };
   return null;

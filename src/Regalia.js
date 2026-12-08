@@ -94,26 +94,104 @@ export function globalCrownGeometry(q, anchors) {
   return seat(parts, anchors, 0.04);
 }
 
-// 烈焰王者皇冠：黑曜冠体 + 赤金包边 + 冠尖腾起的层叠火舌。纯红/橙/黄(蓝通道为 0)的部位自发光
+// 烈焰王者皇冠：倒角厚冠圈 + 红宝石与琥珀晶石 + 立体金属刃(外焰与火星见 flameAuraGeometry / Effects)
+// 纯红/橙(蓝通道为 0)的部位走材质里的自发光
+const FLAME = { radius: 0.285, tall: 0.31, short: 0.19, blades: 8, tilt: 0.05 };
+
+// 一截回转面：逐段单独成面，棱边保持利落的倒角
+const turned = (q, color, from, to) => paint(new THREE.LatheGeometry([new THREE.Vector2(...from), new THREE.Vector2(...to)], q.hat), color);
+
+// 切面晶石：逐面给略有差别的亮色，发光时仍看得出棱面
+function crystal(size, shades) {
+  const geo = new THREE.IcosahedronGeometry(size, 0);
+  paint(geo, shades[0]);
+  const colors = geo.attributes.color;
+  const color = new THREE.Color();
+  for (let i = 0; i < colors.count; i++) {
+    color.set(shades[(Math.floor(i / 3) * 7) % shades.length]);
+    colors.setXYZ(i, color.r, color.g, color.b);
+  }
+  return geo;
+}
+
+// 有厚度、带倒角的刀刃：根部在原点，尖端朝 +Y
+function prism(q, height, width, depth, color) {
+  const shape = new THREE.Shape();
+  shape.moveTo(-width / 2, 0);
+  shape.quadraticCurveTo(-width * 0.6, height * 0.4, -width * 0.14, height * 0.72);
+  shape.lineTo(0, height);
+  shape.lineTo(width * 0.22, height * 0.66);
+  shape.quadraticCurveTo(width * 0.62, height * 0.38, width / 2, 0);
+  shape.closePath();
+  const geo = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: true, bevelThickness: 0.014, bevelSize: 0.012, bevelSegments: 1, curveSegments: q.tubeRad });
+  geo.translate(0, 0, -depth / 2);
+  return paint(geo, color);
+}
+
 export function flameCrownGeometry(q, anchors) {
-  const radius = 0.265;
-  const parts = royalCrown(q, {
-    radius, wall: '#5a0d18', rim: '#ffb81f', velvet: '#8c0a10', tips: '#ffd000', gems: ['#ff1a00', '#ffb000'], tall: 0.2, short: 0.12
-  });
-  for (let i = 0; i < 8; i++) {
-    const a = (i / 8) * TAU + (i % 2 ? 0 : TAU / 32);
-    const height = i % 2 ? 0.26 : 0.4;
-    for (const [color, scale, push] of [['#ff2a00', 1, 0], ['#ff8000', 0.7, 0.022], ['#ffe000', 0.42, 0.04]]) {
-      const flame = blade(height * (0.55 + scale * 0.45), radius * 0.6 * scale, 0.02, color);
-      flame.rotateX(0.18).rotateZ(i % 2 ? 0.16 : -0.16).translate(0, 0.17, radius * 0.98 + push).rotateY(a);
-      parts.push(flame);
+  const { radius: R, tall, short, blades } = FLAME;
+  const gold = '#ffb81f';
+  const parts = [
+    // 冠圈外壁(下沿倒角、暗红腰带、上沿倒角)、顶面与内壁
+    turned(q, gold, [R - 0.065, 0], [R, 0]),
+    turned(q, gold, [R, 0], [R + 0.022, 0.022]),
+    turned(q, gold, [R + 0.022, 0.022], [R + 0.022, 0.048]),
+    turned(q, '#4a0812', [R + 0.022, 0.048], [R + 0.004, 0.062]),
+    turned(q, '#4a0812', [R + 0.004, 0.062], [R + 0.004, 0.128]),
+    turned(q, gold, [R + 0.004, 0.128], [R + 0.026, 0.142]),
+    turned(q, gold, [R + 0.026, 0.142], [R + 0.026, 0.166]),
+    turned(q, '#ffe070', [R + 0.026, 0.166], [R + 0.006, 0.184]),
+    turned(q, '#ffe070', [R + 0.006, 0.184], [R - 0.06, 0.184]),
+    turned(q, gold, [R - 0.06, 0.184], [R - 0.065, 0]),
+    paint(new THREE.SphereGeometry(R - 0.07, q.hat, Math.ceil(q.hat / 3), 0, TAU, 0, Math.PI / 2).scale(1, 0.9, 1).translate(0, 0.1, 0), '#7c0a14')
+  ];
+  for (let i = 0; i < blades; i++) {
+    const a = (i / blades) * TAU;
+    const major = i % 2 === 0;
+    const height = major ? tall : short;
+    const width = major ? 0.15 : 0.12;
+    const place = (geo, lift = 0) => parts.push(geo.rotateX(0.2).translate(0, 0.17 + lift, R - 0.02).rotateY(a));
+    place(prism(q, height, width, 0.036, gold));
+    place(prism(q, height * 0.62, width * 0.46, 0.07, '#c8102e'), 0.012); // 刃心嵌红晶
+    // 腰带上的晶石与金托
+    const size = major ? 0.062 : 0.045;
+    const stone = crystal(size, major ? ['#ff0000', '#ff2400', '#ee0000', '#ff5a00'] : ['#ff9800', '#ffbe00', '#ff7000', '#ffa800']);
+    parts.push(stone.scale(0.9, 1.15, 0.7).translate(0, 0.095, R + 0.022).rotateY(a));
+    parts.push(paint(new THREE.TorusGeometry(size * 0.98, 0.013, q.tubeRad, 14).scale(0.92, 1.12, 1).translate(0, 0.095, R + 0.018).rotateY(a), '#ffe070'));
+  }
+  // 冠心主晶
+  parts.push(crystal(0.085, ['#ff3000', '#ff8000', '#ff1000', '#ffb000']).scale(0.8, 1.35, 0.8).translate(0, 0.37, 0));
+  return seat(parts, anchors, FLAME.tilt);
+}
+
+// 皇冠外焰：每个刃尖一簇、冠心一大簇。属性 aFlame = (沿高度 0→1, 相位)
+export function flameAuraGeometry(anchors) {
+  const { radius: R, tall, short, blades } = FLAME;
+  const tongue = (radius, height, x, y, z, phase) => {
+    const geo = new THREE.ConeGeometry(radius, height, 9, 6, true).toNonIndexed();
+    geo.deleteAttribute('uv');
+    const position = geo.attributes.position;
+    const data = new Float32Array(position.count * 2);
+    for (let i = 0; i < position.count; i++) {
+      const k = THREE.MathUtils.clamp(position.getY(i) / height + 0.5, 0, 1);
+      const belly = 0.55 + 1.15 * k * (1 - k) * 2; // 根部收一点、腰部鼓起
+      position.setX(i, position.getX(i) * belly);
+      position.setZ(i, position.getZ(i) * belly);
+      data.set([k, phase], i * 2);
     }
+    geo.setAttribute('aFlame', new THREE.BufferAttribute(data, 2));
+    return geo.translate(x, y + height / 2, z);
+  };
+  const parts = [tongue(0.14, 0.52, 0, 0.2, 0, 0)];
+  for (let i = 0; i < blades; i++) {
+    const a = (i / blades) * TAU;
+    const major = i % 2 === 0;
+    const r = R + 0.02;
+    parts.push(tongue(major ? 0.075 : 0.055, major ? 0.3 : 0.22, Math.sin(a) * r, 0.17 + (major ? tall : short) * 0.62, Math.cos(a) * r, i * 1.7 + 1));
   }
-  // 冠心一团主火
-  for (const [color, r, h] of [['#ff4a00', 0.11, 0.36], ['#ffb000', 0.065, 0.27]]) {
-    parts.push(paint(new THREE.ConeGeometry(r, h, q.tubeRad + 4).translate(0, 0.2 + h / 2, 0), color));
-  }
-  return seat(parts, anchors, 0.05);
+  const geo = mergeGeometries(parts);
+  geo.rotateZ(-FLAME.tilt).rotateX(-0.1);
+  return geo.translate(0.015, anchors.headTop - 0.085, anchors.headZ - 0.02);
 }
 
 /* ---------------------------------------------------------------- 战神头盔 */

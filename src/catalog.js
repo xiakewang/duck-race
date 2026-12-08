@@ -22,7 +22,7 @@
 //   日常任务随机池：荷叶帽、发芽小草、头顶咸鱼、大厨高帽、牛仔帽、电竞耳机、潜水护目镜、
 //                  金元宝拖尾、荧光代码雨拖尾、暗黑烟雾拖尾
 // 【服务器权益 · 不可随机掉落或兑换】全球锦鲤皇冠(大漂流第 1)；
-//   每日积分榜 24 小时限时：烈焰王者皇冠 + 赤金流光(第 1)、白银战翼(第 2~10)；
+//   每日积分榜 24 小时限时：烈焰王者皇冠 + 赤金流光(第 1)、白银战翼(前 10，含第 1)；
 //   总积分永久解锁：星尘航迹(500)、战神头盔(2000)、黄金圣斗鸭(5000)
 // 质感(7 种)与造型(4 种)不上锁；DIY 工坊内部件(帽子/眼部/背饰)随工坊开放，其中冠军王冠、锦鲤流光按拥有情况解锁。
 // ────────────────────────────────────────────────────────────────
@@ -136,7 +136,7 @@ export function sourceOf(ref) {
   const { kind, id } = parseRef(ref);
   if (ref === DRIFT_REWARD.crown) return { tag: '锦鲤冠军', hint: '每日全球大漂流第 1 名', go: 'global' };
   if (ref === 'acc:flameCrown' || ref === 'trail:crimson') return { tag: '日榜第1', hint: '每日积分榜第 1 名，次日发放，限时 24 小时', go: 'leaderboard' };
-  if (ref === 'acc:silverWings') return { tag: '日榜前10', hint: '每日积分榜第 2~10 名，次日发放，限时 24 小时', go: 'leaderboard' };
+  if (ref === 'acc:silverWings') return { tag: '日榜前10', hint: '每日积分榜前 10 名(含第 1 名)，次日发放，限时 24 小时', go: 'leaderboard' };
   const milestone = MILESTONES.find((m) => m.ref === ref);
   if (milestone) return { tag: `总分${milestone.points}`, hint: `真人匹配总积分达到 ${milestone.points} 永久解锁`, go: 'leaderboard' };
   if (ref === 'skin:twinstar') return { tag: '邀请好友专属', hint: `邀请 ${INVITE.twinstar} 位好友填写你的邀请码`, go: 'invite' };

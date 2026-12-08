@@ -3,6 +3,9 @@ import { gfx } from './gfx.js';
 import * as THREE from 'three';
 import { ACCESSORIES, RACE, SKINS } from './config.js';
 
+// 高出头顶一大截的头饰
+const TALL = ['flameCrown', 'globalCrown', 'warHelm'];
+
 const { damp, lerp, smoothstep, clamp } = THREE.MathUtils;
 
 export class CameraRig {
@@ -190,7 +193,8 @@ export class CameraRig {
       }
       // 戴着大件(战翼、高头饰)或带拖尾时机位后退一些，整件都进画面
       const slots = player.accessories.map((key) => ACCESSORIES[key].slot);
-      const wide = slots.includes('back') ? 1.75 : player.trail ? 1.6 : slots.includes('head') || slots.includes('above') || SKINS[player.skin].special ? 1.2 : 1;
+      const tall = player.accessories.some((key) => TALL.includes(key));
+      const wide = slots.includes('back') ? 1.75 : player.trail ? 1.6 : tall ? 1.55 : slots.includes('head') || slots.includes('above') || SKINS[player.skin].special ? 1.2 : 1;
       this.menuZoom = snap || !this.menuZoom ? wide : damp(this.menuZoom, wide, 5, dt);
       const dist = (this.portrait ? 4.5 : 3.7) * this.menuZoom; // 鸭子已放大 1.38 倍，相对原视距实际近约 25%
       const a = player.heading + this.orbitYaw;

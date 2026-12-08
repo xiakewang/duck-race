@@ -6,7 +6,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { SKINS, ACCESSORIES, FINISHES } from './config.js';
 import { MODEL_KEYS, paint, taperedTube } from './DuckModels.js';
-import { crownGeometry, globalCrownGeometry, flameCrownGeometry, warHelmGeometry, silverWingsGeometry } from './Regalia.js';
+import { crownGeometry, globalCrownGeometry, flameCrownGeometry, flameAuraGeometry, warHelmGeometry, silverWingsGeometry } from './Regalia.js';
 import { createSpecialMaterial, createSpecialParts, bodyAnchors } from './SpecialSkins.js';
 import { headRing } from './AnimeSkins.js';
 import { injectShader } from './Shaders.js';
@@ -686,11 +686,48 @@ function emissiveByColor(material, key, glsl, time, tint = '') {
   material.customProgramCacheKey = () => key;
 }
 
-// 黄金圣斗鸭整身(含部件、鸭嘴、眼皮)映暖金环境：纯金属的亮度全靠反射
+// 指定专属反射环境(圣斗鸭整身与圣衣)：纯金属的亮度全靠反射
 function gild(material, environment) {
   material.envMap = environment;
   material.envMapIntensity = 1.12;
   material.needsUpdate = true;
+}
+
+// 外焰：根部亮黄、向上过渡到橙红并淡出，顶端随时间摇曳。普通混合，亮色天空下不会被冲白
+function createFlameMaterial(time) {
+  return new THREE.ShaderMaterial({
+    uniforms: { uTime: time },
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    vertexShader: /* glsl */ `
+      attribute vec2 aFlame;
+      uniform float uTime;
+      varying float vK;
+      varying float vFlicker;
+      void main() {
+        float k = aFlame.x;
+        vec3 p = position;
+        p.x += sin(uTime * 7.0 + aFlame.y + k * 5.0) * 0.045 * k * k;
+        p.z += cos(uTime * 5.6 + aFlame.y * 2.0 + k * 4.0) * 0.045 * k * k;
+        p.y += sin(uTime * 9.0 + aFlame.y * 3.0) * 0.035 * k;
+        vK = k;
+        vFlicker = 0.85 + 0.15 * sin(uTime * 13.0 + aFlame.y * 5.0);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      varying float vK;
+      varying float vFlicker;
+      void main() {
+        vec3 color = mix(vec3(1.0, 0.72, 0.08), vec3(1.0, 0.2, 0.0), smoothstep(0.05, 0.5, vK));
+        color = mix(color, vec3(0.62, 0.0, 0.03), smoothstep(0.5, 1.0, vK));
+        float alpha = 0.62 * smoothstep(0.0, 0.18, vK) * (1.0 - smoothstep(0.45, 1.0, vK)) * vFlicker;
+        gl_FragColor = vec4(color, alpha);
+        #include <colorspace_fragment>
+      }
+    `
+  });
 }
 
 /* ---------------------------------------------------------------- 工厂 */
@@ -703,11 +740,14 @@ export class DuckFactory {
     this.assets = { gradient: toonGradient(), porcelain: porcelainTexture(), sky: createSkyEnvironment(renderer), gold: createGoldEnvironment(renderer), silver: createSilverEnvironment(renderer) };
     this.outlineMaterial = createOutlineMaterial();
     this.accessories = {};
+    this.flameAuras = {};
+    this.flameMaterial = createFlameMaterial(time);
     for (const key of MODEL_KEYS) {
       // 额头一圈的表面点，护目镜沿着它绑
       const base = models[key].anchors;
       const eyeY = (base.eyes[0].point.y + base.eyes[1].point.y) / 2;
       const anchors = { ...base, rear: bodyAnchors(models[key]), forehead: headRing(models[key].full.body, base, Math.min(base.headTop - 0.14, eyeY + 0.19)) };
+      this.flameAuras[key] = flameAuraGeometry(anchors);
       this.accessories[key] = {
         hero: accessoryGeometries({ hat: 32, lens: 18, tubeSeg: 14, tubeRad: 6, ring: 48, ringTube: 12, link: 12 }, anchors),
         lite: accessoryGeometries({ hat: 12, lens: 8, tubeSeg: 5, tubeRad: 3, ring: 18, ringTube: 5, link: 6 }, anchors)
@@ -832,7 +872,11 @@ export class DuckFactory {
       accessories[key].visible = false;
       group.add(accessories[key]);
     }
-    group.userData = { parts, bubbles, outline, accessories, specials: new Map(), special: null };
+    // 烈焰皇冠的半透明外焰挂在皇冠网格下，显隐跟着皇冠走(只给高模鸭)
+    const aura = new THREE.Mesh(this.flameAuras[MODEL_KEYS[0]], this.flameMaterial);
+    aura.renderOrder = 2;
+    accessories.flameCrown.add(aura);
+    group.userData = { parts, bubbles, outline, accessories, aura, specials: new Map(), special: null };
     return group;
   }
 
@@ -860,6 +904,7 @@ export class DuckFactory {
       // 皮肤自带部件(草帽、恶魔角等)占用的部位，同部位配饰让位
       mesh.visible = accessoryList.includes(key) && (bare || !skin.hides?.includes(ACCESSORIES[key].slot));
     }
+    group.userData.aura.geometry = this.flameAuras[modelKey];
     this.#applySpecial(group, modelKey, skin.special && !bare ? skinKey : null);
   }
 
@@ -887,9 +932,11 @@ export class DuckFactory {
     let parts = id ? data.specials.get(id) : null;
     if (id && !parts) {
       parts = createSpecialParts(skinKey, this.models[modelKey], this.accessories[modelKey].hero);
-      if (skinKey === 'goldsaint') {
-        parts.root.traverse((node) => node.material?.metalness > 0.5 && gild(node.material, this.assets.gold));
-      }
+      // 挂件材质用 userData.env 点名反射环境(金件映暖金、白金件映冷银)
+      parts.root.traverse((node) => {
+        const environment = this.assets[node.material?.userData.env];
+        if (environment) gild(node.material, environment);
+      });
       data.specials.set(id, parts);
       group.add(parts.root);
     }

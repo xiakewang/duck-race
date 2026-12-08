@@ -314,8 +314,9 @@ export function emitTrail(particles, duck, key, dt, time) {
   const size = duck.size;
   duck.trailClock = (duck.trailClock ?? 0) + dt * trail.rate;
   for (; duck.trailClock >= 1; duck.trailClock--) {
-    const back = (trail.around ? rand(1) : trail.back ?? 0.85) * size;
-    const side = (trail.around ? rand(1) : trail.side ? pick(trail.side) : rand(0.55)) * size;
+    const spread = trail.around === true ? 1 : trail.around;
+    const back = (trail.around ? rand(spread) : trail.back ?? 0.85) * size;
+    const side = (trail.around ? rand(spread) : trail.side ? pick(trail.side) : rand(0.55)) * size;
     const height = (typeof trail.height === 'function' ? trail.height() : trail.height ?? 0.25 + Math.random() * 0.55) * size;
     const options = trail.make();
     options.size *= size;
