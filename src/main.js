@@ -889,17 +889,18 @@ async function boot() {
     rig.update(race.player, mode, time, 0, true);
   }
 
-  // 任务/成就统计(纯自然观赛与大漂流不计)。真人匹配双倍进度
-  const addStat = (stat) => trackStat(stat, session?.rules.ranked ? MATCH_BONUS : 1);
-  // offline 用自己的门槛：session 为空即单机练习
+  // 任务/成就统计(纯自然观赛与大漂流不计)。真人匹配双倍进度；好友房是纯娱乐，什么都不计
+  function addStat(stat) {
+    if (session?.mode === 'private') return;
+    trackStat(stat, session?.rules.ranked ? MATCH_BONUS : 1);
+  }
+  // 单机练习(没有联机会话)的防刷门槛：赛程和鸭数都要达标。漂移、道具这类操作进度不受限
+  const qualifies = (distance, field) => Boolean(session) || (distance >= PRACTICE.distance && field >= PRACTICE.field);
   function recordFinish(rank, field, distance) {
-    if (auto()) return;
-    const practice = !session;
-    const longEnough = distance >= (practice ? PRACTICE.distance : 1000);
-    const crowded = field >= (practice ? PRACTICE.field : 4);
-    if (longEnough && (!practice || crowded)) addStat('finish');
-    if (distance >= 1000 && raceHit) addStat('hitFinish');
-    if (crowded && (practice || longEnough)) {
+    if (auto() || distance < 1000 || !qualifies(distance, field)) return;
+    addStat('finish');
+    if (raceHit) addStat('hitFinish');
+    if (field >= 4) {
       if (rank <= 5) addStat('top5');
       if (rank <= 3) addStat('top3');
       if (rank === 1) addStat('win');
@@ -1023,7 +1024,7 @@ async function boot() {
       if (event.type === 'ink' && (event.targets ?? [event.target]).includes(player)) raceHit = true;
       if (event.type === 'monsterStrike' && event.ducks.includes(player) && !race.net) {
         raceHit = true;
-        addStat('tentacle');
+        if (qualifies(RACE.finishS - RACE.startS, race.ducks.length)) addStat('tentacle');
       }
     }
     switch (event.type) {

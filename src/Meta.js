@@ -38,7 +38,8 @@ const clampInt = (value, min, max, fallback) => Math.min(max, Math.max(min, Math
 export const parseNames = (text) => text.split(/[\n,，、;；\t]+/).map((s) => s.trim().slice(0, 8)).filter(Boolean).slice(0, DUCK_MAX);
 
 const MODE_NAMES = { classic: '经典竞速', brawl: '百鸭大乱斗' };
-const TASK_RULES = `真人匹配任务进度 ×2。单机练习 ×1：赛程 ≥${PRACTICE.distance} 米且同场 ≥${PRACTICE.field} 只才计完赛，同场 ≥${PRACTICE.field} 只才计名次。`;
+const PRIVATE_NOTE = '纯娱乐模式：不计任务与签到进度，不加排位分，不上榜。';
+const TASK_RULES = `真人匹配任务进度 ×2。单机练习 ×1：漂移与道具照常累计，其余任务需赛程 ≥${PRACTICE.distance} 米且同场 ≥${PRACTICE.field} 只。好友私密房不计任务。`;
 // 打开后不因档案变化重绘的视图(里面有正在输入的内容)
 // 倒计时：时:分:秒
 const clock = (ms) => {
@@ -504,7 +505,7 @@ export class Meta {
         '以上三档奖励每人每天各一次。大漂流不计日常任务与成就。'),
       item('单机练习', '和 AI 鸭练手，经典竞速或大乱斗任选，人数与距离可自定义。超过 1 万米自动变为超长自然漂流。', TASK_RULES, '练习赛不结算排位分，也不进积分日榜和总榜。'),
       item('冲出护栏怎么办', '漂移太猛或被撞飞会翻出护栏，有 2.5 秒抢救时间：电脑按住反方向的 A/D 或 ←/→；手机向反方向大幅倾斜，或长按屏幕上的箭头。拉不回来就落水、回到赛道中间并减速。'),
-      item('好友私密房', '创建房间生成 6 位房间码，自定义人数与距离，房主发车。不计积分。'),
+      item('好友私密房', '创建房间生成 6 位房间码，自定义人数与距离，房主发车。', PRIVATE_NOTE),
       item('纯自然观赛', '零操作纯物理随机赛跑，支持自定义人数(2~500 只)、距离与批量导入名单，适合群抽奖。'),
       item('换装 / DIY 工坊', '换配色、整套皮肤、配饰与拖尾，或自己捏一只专属鸭。')
     ]];
@@ -578,6 +579,7 @@ export class Meta {
     const max = this.#number(config, 'max', 2, 100, [4, 8, 20, 50], ' 人');
     const code = h('input', { placeholder: '6 位房间码', maxLength: 6, inputMode: 'numeric', autocomplete: 'off' });
     return ['👫 好友私密房', [
+      h('p.note', {}, PRIVATE_NOTE),
       h('h3', {}, '距离(500~10000 米)'), distance.nodes,
       h('h3', {}, '人数上限(2~100)'), max.nodes,
       this.#button('创建房间', () => this.actions.createRoom({ distance: clampInt(config.distance, 500, 10000, 3000), max: clampInt(config.max, 2, 100, 8) }), 'hot'),
