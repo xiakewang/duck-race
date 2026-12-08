@@ -176,7 +176,7 @@ async function boot() {
   // 只改展示中的鸭，不动 PLAYER 与存档：ref 为空即恢复实际装备
   function previewLook(ref) {
     const { player } = race;
-    const look = { skin: PLAYER.skin, finish: PLAYER.finish, accessories: [...PLAYER.accessories], trail: PLAYER.trail };
+    const look = { skin: PLAYER.skin, finish: PLAYER.finish, accessories: [...PLAYER.accessories], trail: PLAYER.trail, bare: false };
     if (ref) {
       const { kind, id } = parseRef(ref);
       // 整套皮肤/配色：摘掉配饰和拖尾，看清它本来的样子与自带尾流
@@ -184,14 +184,23 @@ async function boot() {
       else {
         if (look.skin === 'diy') look.skin = 'classic'; // 工坊鸭的部件会盖住要看的这件
         if (kind === 'trail') look.trail = id;
-        else look.accessories = [...look.accessories.filter((a) => ACCESSORIES[a].slot !== ACCESSORIES[id].slot), id];
+        else {
+          // 脱掉皮肤自带的头饰等部件，同部位换成要看的这件
+          look.bare = true;
+          look.accessories = [...look.accessories.filter((a) => ACCESSORIES[a].slot !== ACCESSORIES[id].slot), id];
+        }
       }
     }
-    const changed = ['skin', 'finish', 'trail'].some((k) => player[k] !== look[k]) || String(player.accessories) !== String(look.accessories);
+    const changed = ['skin', 'finish', 'trail', 'bare'].some((k) => player[k] !== look[k]) || String(player.accessories) !== String(look.accessories);
     if (changed) {
       Object.assign(player, look);
       player.spring.trigger(2.8);
       effects.reset();
+      if (ref) {
+        const { kind, id } = parseRef(ref);
+        // 背饰看背面；拖尾从左后方看，尾迹朝画面左侧飘，不会钻到右边面板下面；其余看正面
+        rig.pose(kind === 'trail' ? -2.5 : kind === 'acc' && ACCESSORIES[id].slot === 'back' ? 2.8 : 0.38);
+      }
     }
     const banner = document.getElementById('preview-banner');
     banner.hidden = !ref;

@@ -3,7 +3,7 @@ import { gfx } from './gfx.js';
 import * as THREE from 'three';
 
 const MAX = gfx.particles;
-export const SHAPE = { glow: 0, star: 1, heart: 2, coin: 3, bubble: 4, spark: 5, leaf: 6, wave: 7, feather: 8, square: 9, bat: 10, lotus: 11, cloud: 12, glyph: 13 };
+export const SHAPE = { glow: 0, star: 1, heart: 2, coin: 3, bubble: 4, spark: 5, leaf: 6, wave: 7, feather: 8, square: 9, bat: 10, lotus: 11, cloud: 12, glyph: 13, smoke: 14, orb: 15, bigStar: 16, flame: 17, ingot: 18 };
 
 // 代码雨字符图集(4×4)：R 通道是笔画本体，A 通道含深色描边，在亮色水面上也看得清
 function glyphAtlas() {
@@ -58,7 +58,7 @@ export class Particles {
           vShape = aParams.yz;
           vec4 mv = modelViewMatrix * vec4(position, 1.0);
           gl_Position = projectionMatrix * mv;
-          gl_PointSize = min(90.0, aParams.x * uScale * projectionMatrix[1][1] / max(0.1, -mv.z));
+          gl_PointSize = min(200.0, aParams.x * uScale * projectionMatrix[1][1] / max(0.1, -mv.z));
         }
       `,
       fragmentShader: /* glsl */ `
@@ -94,10 +94,12 @@ export class Particles {
             float d = length(q);
             a = 1.0 - smoothstep(0.86, 0.94, d);
             color = mix(color, color * 0.6, smoothstep(0.52, 0.6, d) * (1.0 - smoothstep(0.72, 0.8, d)));
+            color = mix(color, color * 0.22, smoothstep(0.78, 0.86, d)); // 深色外沿，亮背景上轮廓清楚
             color = mix(color, color * 0.6, step(max(abs(q.x), abs(q.y)), 0.22));
             color += vec3(0.5) * smoothstep(0.12, 0.0, abs(q.x + q.y - 0.55));
           } else if (shape == 4) {
-            a = (smoothstep(0.55, 0.88, r) + 0.18) * (1.0 - smoothstep(0.9, 0.98, r));
+            a = (smoothstep(0.45, 0.82, r) + 0.38) * (1.0 - smoothstep(0.92, 0.99, r));
+            color = mix(color, color * 0.45, smoothstep(0.84, 0.92, r));
             float glint = smoothstep(0.24, 0.1, length(p - vec2(-0.32, 0.36)));
             color = mix(color, vec3(1.0), glint);
             a = max(a, glint);
@@ -156,6 +158,49 @@ export class Particles {
             vec4 t = texture2D(uGlyphs, (cell + gl_PointCoord) / 4.0);
             a = t.a;
             color = mix(vec3(0.0, 0.07, 0.02), color, t.r);
+          } else if (shape == 14) {
+            // 浓烟团：毛糙的边缘，炭黑外层裹暗紫内芯，最外圈一线幽紫红光
+            float angle = atan(p.y, p.x) + vShape.y;
+            float edge = 0.85 + 0.07 * sin(angle * 4.0) + 0.04 * sin(angle * 7.0 + 2.0);
+            float d = r / edge;
+            a = 1.0 - smoothstep(0.5, 1.08, d);
+            color = mix(vec3(0.05, 0.008, 0.11), color, smoothstep(0.1, 0.55, d));
+            color = mix(color, vec3(0.2, 0.012, 0.13), smoothstep(0.68, 0.98, d));
+          } else if (shape == 15) {
+            // 实心光球：本色饱满、边缘加深、只留一点高光，不会在浅色背景里化开
+            a = 1.0 - smoothstep(0.62, 0.98, r);
+            color = mix(color, color * 0.55, smoothstep(0.42, 0.8, r));
+            color = mix(color, vec3(1.0), smoothstep(0.42, 0.0, length(p - vec2(-0.14, 0.18))) * 0.85);
+          } else if (shape == 16) {
+            // 实心五角星：白芯 + 深色描边
+            vec2 q = mat2(c, -s, s, c) * p;
+            float angle = atan(q.x, q.y);
+            float k = abs(mod(angle, 1.2566) - 0.6283) / 0.6283;
+            float d = r / mix(0.46, 0.98, k * k);
+            a = 1.0 - smoothstep(0.93, 1.02, d);
+            color = mix(color, color * 0.3, smoothstep(0.68, 0.8, d));
+            color = mix(color, vec3(1.0), smoothstep(0.45, 0.05, d));
+          } else if (shape == 17) {
+            // 火苗：尖朝上的水滴，外红内黄
+            vec2 q = p + vec2(0.0, 0.28);
+            float width = q.y > 0.0 ? 0.62 * (1.0 - q.y / 1.2) : sqrt(max(0.0, 0.3844 - q.y * q.y));
+            float d = abs(q.x - 0.1 * sin(q.y * 5.0 + vShape.y)) / max(0.001, width);
+            a = (1.0 - smoothstep(0.82, 1.05, d)) * step(-0.62, q.y) * step(q.y, 1.18);
+            float core = 1.0 - smoothstep(0.1, 0.62, length(vec2(q.x * 1.6, q.y + 0.1)));
+            color = mix(color, vec3(1.0, 0.8, 0.08), core);
+            color = mix(color, color * 0.5, smoothstep(0.66, 0.95, d));
+          } else if (shape == 18) {
+            // 金元宝：两头翘起的船形 + 中间鼓起的宝顶
+            vec2 q = mat2(cos(0.25 * s), -sin(0.25 * s), sin(0.25 * s), cos(0.25 * s)) * p;
+            float lip = 0.02 + 0.42 * pow(abs(q.x), 4.0);
+            float hull = max(q.y - lip, length(vec2(q.x * 0.98, (q.y - 0.1) * 1.4)) - 0.94);
+            float dome = length(vec2(q.x * 1.65, (q.y - 0.04) * 1.35)) - 0.74;
+            float d = min(hull, dome);
+            a = 1.0 - smoothstep(-0.02, 0.03, d);
+            color = mix(color, color * 0.62, smoothstep(0.0, -0.5, q.y));
+            color = mix(color, color * 0.28, smoothstep(-0.13, -0.05, d));
+            color = mix(color, vec3(0.5, 0.24, 0.01), 1.0 - smoothstep(0.02, 0.07, abs(q.y - lip) + max(0.0, abs(q.x) - 0.9)));
+            color = mix(color, vec3(1.0, 0.95, 0.7), smoothstep(0.24, 0.02, length(q - vec2(-0.2, 0.28))));
           } else {
             a = 1.0 - smoothstep(0.35, 0.9, r);
           }

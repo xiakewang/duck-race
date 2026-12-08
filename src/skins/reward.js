@@ -39,8 +39,8 @@ function twinstarParts(root, model) {
 
 function goldsaintParts(root, model, anchors) {
   const head = headInfo(model);
-  const metal = gold('#f2c14a');
-  const trim = gold('#fff0a8', { emissiveIntensity: 0.3 });
+  const metal = gold('#ffd84d', { roughness: 0.17, metalness: 0.92 });
+  const trim = gold('#ffe47a', { roughness: 0.15, emissiveIntensity: 0.28 });
   const ruby = standard('#e0243f', { metalness: 0.3, roughness: 0.08, emissive: '#8a0a20', emissiveIntensity: 0.8 });
 
   // 头冠：额前一圈 + 正中宝石 + 两侧上扬的翼片

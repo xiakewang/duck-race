@@ -113,28 +113,58 @@ export function toonGradient() {
   return texture;
 }
 
+// 黄金专用环境：暖白天顶、金色中景、琥珀色下半球加几块柔光板。金属反射到哪都是亮金，不会发褐
+export function createGoldEnvironment(renderer) {
+  return bakeEnvironment(renderer, /* glsl */ `
+    vec3 d = normalize(vP);
+    float turn = atan(d.z, d.x);
+    vec3 color = mix(vec3(0.5, 0.3, 0.07), vec3(1.0, 0.74, 0.28), smoothstep(-0.75, -0.2, d.y));
+    // 地平线上下明暗相间：金属的“闪”靠反射里的反差
+    color = mix(color, vec3(0.3, 0.15, 0.02), (1.0 - smoothstep(0.03, 0.14, abs(d.y + 0.08))) * 0.85);
+    color = mix(color, vec3(0.9, 0.66, 0.24), smoothstep(0.04, 0.2, d.y));
+    color = mix(color, vec3(1.35, 1.2, 0.82), smoothstep(0.35, 0.9, d.y));
+    color += vec3(1.6, 1.35, 0.8) * smoothstep(0.55, 0.95, sin(turn * 5.0)) * (1.0 - smoothstep(0.1, 0.55, abs(d.y - 0.2)));
+    color += vec3(7.0, 6.2, 4.2) * smoothstep(0.965, 0.992, dot(d, normalize(vec3(0.45, 0.6, 0.66))));
+    color += vec3(3.5, 3.0, 1.8) * smoothstep(0.94, 0.985, dot(d, normalize(vec3(-0.75, 0.3, 0.55))));
+  `);
+}
+
+// 白银专用环境：冷调中性灰阶 + 深色地平线 + 柔光板。比蓝天环境更像“银”，不会整片发蓝
+export function createSilverEnvironment(renderer) {
+  return bakeEnvironment(renderer, /* glsl */ `
+    vec3 d = normalize(vP);
+    vec3 color = mix(vec3(0.16, 0.19, 0.26), vec3(0.7, 0.76, 0.86), smoothstep(-0.8, -0.2, d.y));
+    color = mix(color, vec3(0.1, 0.13, 0.2), 1.0 - smoothstep(0.03, 0.16, abs(d.y + 0.06)));
+    color = mix(color, vec3(1.2, 1.24, 1.32), smoothstep(0.05, 0.8, d.y));
+    color += vec3(1.2) * smoothstep(0.6, 0.95, sin(atan(d.z, d.x) * 4.0)) * (1.0 - smoothstep(0.1, 0.6, abs(d.y - 0.25)));
+    color += vec3(6.0) * smoothstep(0.965, 0.992, dot(d, normalize(vec3(0.45, 0.6, 0.66))));
+    color += vec3(3.0) * smoothstep(0.94, 0.985, dot(d, normalize(vec3(-0.5, 0.45, -0.75))));
+  `);
+}
+
 // 水银鸭专用环境：上蓝天、下水面、一颗太阳，反射出来就是“照着蓝天和河水”
 export function createSkyEnvironment(renderer) {
+  return bakeEnvironment(renderer, /* glsl */ `
+    vec3 d = normalize(vP);
+    vec3 up = mix(vec3(0.85, 0.95, 1.0), vec3(0.12, 0.42, 0.95), smoothstep(0.0, 0.75, d.y));
+    float ripple = sin(d.y * 21.0 + sin(atan(d.z, d.x) * 3.0) * 2.4);
+    vec3 water = mix(vec3(0.02, 0.2, 0.34), vec3(0.1, 0.62, 0.74), smoothstep(-0.7, 0.0, d.y)) + vec3(0.22) * smoothstep(0.7, 1.0, ripple);
+    vec3 color = d.y > 0.0 ? up : water;
+    color = mix(color, vec3(0.32, 0.62, 0.22), (1.0 - smoothstep(0.02, 0.09, abs(d.y - 0.03))) * 0.8);
+    color += vec3(8.0, 7.2, 5.5) * smoothstep(0.975, 0.995, dot(d, normalize(vec3(0.4, 0.75, 0.5))));
+    color += vec3(2.0) * smoothstep(0.93, 0.98, dot(d, normalize(vec3(-0.7, 0.45, 0.2))));
+  `);
+}
+
+// 把一段按方向取色的着色器(写入 color)烘成环境贴图
+function bakeEnvironment(renderer, body) {
   const scene = new THREE.Scene();
   const sky = new THREE.Mesh(
     new THREE.SphereGeometry(10, 48, 24),
     new THREE.ShaderMaterial({
       side: THREE.BackSide,
       vertexShader: 'varying vec3 vP; void main() { vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-      fragmentShader: /* glsl */ `
-        varying vec3 vP;
-        void main() {
-          vec3 d = normalize(vP);
-          vec3 up = mix(vec3(0.85, 0.95, 1.0), vec3(0.12, 0.42, 0.95), smoothstep(0.0, 0.75, d.y));
-          float ripple = sin(d.y * 21.0 + sin(atan(d.z, d.x) * 3.0) * 2.4);
-          vec3 water = mix(vec3(0.02, 0.2, 0.34), vec3(0.1, 0.62, 0.74), smoothstep(-0.7, 0.0, d.y)) + vec3(0.22) * smoothstep(0.7, 1.0, ripple);
-          vec3 color = d.y > 0.0 ? up : water;
-          color = mix(color, vec3(0.32, 0.62, 0.22), (1.0 - smoothstep(0.02, 0.09, abs(d.y - 0.03))) * 0.8);
-          color += vec3(8.0, 7.2, 5.5) * smoothstep(0.975, 0.995, dot(d, normalize(vec3(0.4, 0.75, 0.5))));
-          color += vec3(2.0) * smoothstep(0.93, 0.98, dot(d, normalize(vec3(-0.7, 0.45, 0.2))));
-          gl_FragColor = vec4(color, 1.0);
-        }
-      `
+      fragmentShader: `varying vec3 vP; void main() { ${body} gl_FragColor = vec4(color, 1.0); }`
     })
   );
   scene.add(sky);

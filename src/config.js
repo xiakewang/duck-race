@@ -186,7 +186,7 @@ Object.assign(SKINS, {
     hides: ['head', 'above'], lid: { color: '#7d93c9' }, beakMaterial: { color: '#dfe7f5', metalness: 0.9, roughness: 0.22, clearcoat: 1 }
   }),
   goldsaint: special('黄金圣斗鸭', '#f5c542', 'linear-gradient(135deg,#fff3b0 20%,#f5c542 45%,#b8801a 70%,#ffe58a)', {
-    hides: ['head', 'above', 'neck'], lid: { color: '#b8861f', metalness: 0.9 }, beakMaterial: { color: '#ffd25a', metalness: 1, roughness: 0.2, clearcoat: 0.8 }
+    hides: ['head', 'above', 'neck'], lid: { color: '#e8b830', metalness: 0.9 }, beakMaterial: { color: '#ffe47a', metalness: 0.92, roughness: 0.18, clearcoat: 0.8 }
   })
 });
 

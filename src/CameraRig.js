@@ -1,7 +1,7 @@
 // 跟随相机：竖屏更高更远(看得到前方河道)，横屏更低更宽；冲刺拉广角、碰撞轻震
 import { gfx } from './gfx.js';
 import * as THREE from 'three';
-import { RACE } from './config.js';
+import { ACCESSORIES, RACE, SKINS } from './config.js';
 
 const { damp, lerp, smoothstep, clamp } = THREE.MathUtils;
 
@@ -133,6 +133,13 @@ export class CameraRig {
     this.drawerShiftTarget = px;
   }
 
+  // 试穿时转到最能看清它的角度，停一会儿再恢复自动巡航
+  pose(yaw) {
+    this.orbitYaw = yaw;
+    this.orbitVelYaw = 0;
+    this.orbitIdle = -20;
+  }
+
   orbitStart() {
     this.orbitDragging = true;
     this.orbitVelYaw = 0;
@@ -181,12 +188,16 @@ export class CameraRig {
           this.orbitYaw += dt * 0.14;
         }
       }
-      const dist = this.portrait ? 4.5 : 3.7; // 鸭子已放大 1.38 倍，相对原视距实际近约 25%
+      // 戴着大件(战翼、高头饰)或带拖尾时机位后退一些，整件都进画面
+      const slots = player.accessories.map((key) => ACCESSORIES[key].slot);
+      const wide = slots.includes('back') ? 1.75 : player.trail ? 1.6 : slots.includes('head') || slots.includes('above') || SKINS[player.skin].special ? 1.2 : 1;
+      this.menuZoom = snap || !this.menuZoom ? wide : damp(this.menuZoom, wide, 5, dt);
+      const dist = (this.portrait ? 4.5 : 3.7) * this.menuZoom; // 鸭子已放大 1.38 倍，相对原视距实际近约 25%
       const a = player.heading + this.orbitYaw;
       const horiz = Math.cos(this.orbitPitch) * dist;
       const height = 0.85 + Math.sin(this.orbitPitch) * dist + player.waterY * 0.2;
       this.goalPosition.set(player.position.x + Math.sin(a) * horiz, height, player.position.z + Math.cos(a) * horiz);
-      this.goalTarget.set(player.position.x, 0.58 + player.waterY * 0.15, player.position.z);
+      this.goalTarget.set(player.position.x, 0.58 + (this.menuZoom - 1) * 0.7 + player.waterY * 0.15, player.position.z);
       this.followS = player.s;
     } else {
       const countdown = mode === 'countdown';

@@ -308,14 +308,16 @@ export function diyParts(root, model, anchors, accessories) {
 
 /* ---------------------------------------------------------------- 拖尾 */
 
+// 带 wake 的拖尾走 SpecialSkins.emitWake：跑得越快发得越密，大厅里自己向后飘成一条尾巴。
+// backing 是垫在后面的深色光带，让亮色水面和蓝天上的彩色粒子跳得出来
 export const DIY_TRAILS = (SHAPE) => ({
-  'diy-bubbles': { rate: 22, make: () => ({ color: pick(['#ff7ab8', '#ffd23f', '#6ee7a8', '#5ab8ff', '#c77dff']), shape: SHAPE.bubble, size: 0.2 + Math.random() * 0.2, life: 1.1, vy: 0.6 + Math.random() * 0.8, vx: rand(0.6), vz: rand(0.6) }) },
-  'diy-flame': { rate: 34, back: 0.9, make: () => ({ color: pick(['#ff3d1f', '#ff7a1f', '#ffc23a']), shape: pick([SHAPE.spark, SHAPE.glow]), size: 0.1 + Math.random() * 0.16, life: 0.55, vy: 0.8 + Math.random() * 1.4, vx: rand(1.2), vz: rand(1.2) }) },
-  'diy-ingot': { rate: 14, make: () => ({ color: '#ffc628', shape: SHAPE.coin, size: 0.26, life: 1.0, vy: 2 + Math.random() * 1.6, vx: rand(1.8), vz: rand(1.8), gravity: 7, spin: 9 }) },
+  'diy-bubbles': { wake: true, rate: 46, make: () => ({ color: pick(['#ff3f9c', '#ffb800', '#16c96a', '#1d8bff', '#a63dff']), shape: SHAPE.bubble, size: 0.3 + Math.random() * 0.3, life: 1.15, vy: 0.5 + Math.random() * 0.8, vx: rand(0.7), vz: rand(0.7) }) },
+  'diy-flame': { wake: true, rate: 70, backing: { color: '#a31200', size: 0.8, alpha: 0.5, chance: 0.2 }, make: () => ({ color: pick(['#ff1e00', '#ff4a00', '#ff7a00']), shape: pick([SHAPE.flame, SHAPE.flame, SHAPE.flame, SHAPE.orb]), size: 0.24 + Math.random() * 0.3, life: 0.7, vy: 0.9 + Math.random() * 1.3, vx: rand(1.0), vz: rand(1.0) }) },
+  'diy-ingot': { wake: true, rate: 24, make: () => ({ color: pick(['#ffc400', '#ffd417']), shape: SHAPE.ingot, size: 0.42 + Math.random() * 0.14, life: 1.1, vy: 2 + Math.random() * 1.5, vx: rand(1.9), vz: rand(1.9), gravity: 6.5, spin: 7 }) },
   // 荧光代码雨：鸭尾正后方水面上的一道字符瀑布(发射逻辑见 SpecialSkins.emitCodeRain)
   'diy-code': { rate: 170, rain: true, make: () => ({ color: pick(['#00ff66', '#00ff66', '#2bff85', '#00d455']), shape: SHAPE.glyph, size: 0.27 + Math.random() * 0.09, life: 0.75, vy: -0.8 - Math.random() * 0.5, spin: 7 }) },
-  'diy-smoke': { rate: 24, make: () => ({ color: pick(['#2a1250', '#3d1a6e', '#1b0c36', '#201a2a']), size: 0.34 + Math.random() * 0.26, life: 1.1, vy: 0.3 + rand(0.3), vx: rand(0.5), vz: rand(0.5), alpha: 0.5, grow: 1.5 }) },
-  'diy-crimson': { rate: 46, make: () => ({ color: pick(['#ff2a1f', '#ff7a1f', '#ffc628', '#fff2b0']), shape: pick([SHAPE.glow, SHAPE.spark, SHAPE.star]), size: 0.18 + Math.random() * 0.24, life: 1.1, vy: 0.5 + Math.random() * 1.2, vx: rand(1.2), vz: rand(1.2), spin: 5 }) },
-  'diy-stardust': { rate: 38, make: () => ({ color: pick(['#ffffff', '#b9a4ff', '#7fd8ff', '#ffe9a0']), shape: pick([SHAPE.star, SHAPE.star, SHAPE.glow]), size: 0.08 + Math.random() * 0.2, life: 1.4, vy: 0.15 + rand(0.5), vx: rand(0.9), vz: rand(0.9), spin: 3 }) },
-  'diy-koi': { rate: 36, make: () => ({ color: pick(['#ff4d5a', '#ff9a2e', '#ffd92e', '#4ecb63', '#2fd0d0', '#4a8dff', '#a56bff']), shape: pick([SHAPE.glow, SHAPE.star, SHAPE.lotus]), size: 0.2 + Math.random() * 0.22, life: 1.0, vy: 0.5 + Math.random() * 0.8, vx: rand(1.2), vz: rand(1.2), spin: 3 }) }
+  'diy-smoke': { wake: true, rate: 52, make: () => ({ color: pick(['#1a1625', '#1a1625', '#120e1d', '#261638']), shape: SHAPE.smoke, size: 0.5 + Math.random() * 0.34, life: 1.15, vy: 0.35 + rand(0.35), vx: rand(0.55), vz: rand(0.55), alpha: 0.94, grow: 0.9, spin: rand(2.4) }) },
+  'diy-crimson': { wake: true, rate: 84, backing: { color: '#8c0010', size: 0.95, alpha: 0.5, chance: 0.22 }, make: () => ({ color: pick(['#f0001c', '#ff3300', '#ff7a00', '#ffb800']), shape: pick([SHAPE.orb, SHAPE.flame, SHAPE.bigStar]), size: 0.26 + Math.random() * 0.3, life: 1.0, vy: 0.4 + Math.random(), vx: rand(1.0), vz: rand(1.0), spin: 5 }) },
+  'diy-stardust': { wake: true, rate: 70, backing: { color: '#24106e', size: 0.95, alpha: 0.46, chance: 0.22 }, make: () => ({ color: pick(['#6a3dff', '#00a8ff', '#ff3fc0', '#ffc400']), shape: pick([SHAPE.bigStar, SHAPE.bigStar, SHAPE.orb, SHAPE.star]), size: 0.18 + Math.random() * 0.3, life: 1.3, vy: 0.2 + rand(0.5), vx: rand(0.9), vz: rand(0.9), spin: 3 }) },
+  'diy-koi': { wake: true, rate: 76, make: () => ({ color: pick(['#ff1f3a', '#ff7a00', '#ffcf00', '#12b83c', '#00bfc4', '#1f6bff', '#8b35ff']), shape: pick([SHAPE.orb, SHAPE.orb, SHAPE.bigStar, SHAPE.lotus]), size: 0.28 + Math.random() * 0.26, life: 1.05, vy: 0.4 + Math.random() * 0.8, vx: rand(0.95), vz: rand(0.95), spin: 3 }) }
 });

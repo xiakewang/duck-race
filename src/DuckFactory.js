@@ -6,11 +6,12 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { SKINS, ACCESSORIES, FINISHES } from './config.js';
 import { MODEL_KEYS, paint, taperedTube } from './DuckModels.js';
+import { crownGeometry, globalCrownGeometry, flameCrownGeometry, warHelmGeometry, silverWingsGeometry } from './Regalia.js';
 import { createSpecialMaterial, createSpecialParts, bodyAnchors } from './SpecialSkins.js';
 import { headRing } from './AnimeSkins.js';
 import { injectShader } from './Shaders.js';
 import { createBeakMaterial } from './skins/kit.js';
-import { porcelainTexture, toonGradient, createSkyEnvironment } from './Textures.js';
+import { porcelainTexture, toonGradient, createSkyEnvironment, createGoldEnvironment, createSilverEnvironment } from './Textures.js';
 
 /* ---------------------------------------------------------------- 环境光 */
 
@@ -370,47 +371,6 @@ function swimRingGeometry(q, anchors) {
   return mergeVertices(ring);
 }
 
-function crownGeometry(q, anchors) {
-  const n = q.hat * 2;
-  const parts = [];
-  const wall = (radius, flip) => {
-    const position = [];
-    const index = [];
-    for (let i = 0; i <= n; i++) {
-      const a = (i / n) * Math.PI * 2;
-      const peak = Math.abs((((i / n) * 5) % 1) - 0.5) * 2; // 5 个尖
-      for (const [y, r] of [[0, radius], [0.085 + 0.11 * peak ** 1.6, radius * 1.14]]) position.push(Math.sin(a) * r, y, Math.cos(a) * r);
-    }
-    for (let i = 0; i < n; i++) {
-      const k = i * 2;
-      if (flip) index.push(k, k + 1, k + 2, k + 2, k + 1, k + 3);
-      else index.push(k, k + 2, k + 1, k + 2, k + 3, k + 1);
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
-    geo.setIndex(index);
-    geo.computeVertexNormals();
-    return paint(geo, '#ffc42e');
-  };
-  parts.push(wall(0.165, false), wall(0.15, true));
-  const band = new THREE.TorusGeometry(0.162, 0.022, q.tubeRad, q.hat);
-  band.rotateX(Math.PI / 2);
-  parts.push(paint(band, '#ffd558'));
-  for (let i = 0; i < 5; i++) {
-    const a = (i / 5) * Math.PI * 2;
-    const pearl = new THREE.SphereGeometry(0.028, q.tubeRad + 3, q.tubeRad + 1);
-    pearl.translate(Math.sin(a) * 0.188, 0.2, Math.cos(a) * 0.188);
-    parts.push(paint(pearl, '#ffe48a'));
-    const gem = new THREE.SphereGeometry(0.027, q.tubeRad + 3, q.tubeRad + 1);
-    gem.translate(Math.sin(a) * 0.175, 0.055, Math.cos(a) * 0.175);
-    parts.push(paint(gem, i % 2 ? '#2f8bff' : '#ff2f55'));
-  }
-  const crown = mergeGeometries(parts);
-  crown.rotateZ(-0.12);
-  crown.translate(0.03, anchors.headTop - 0.045, anchors.headZ);
-  return crown;
-}
-
 // 头顶椭球面上 x 处的高度
 function skullY(anchors, x) {
   const r = anchors.headRadius;
@@ -672,84 +632,6 @@ function chefGeometry(q, anchors) {
   return hat;
 }
 
-// 全球漂流皇冠：放大的金冠 + 顶上一颗带赤道环的小地球
-function globalCrownGeometry(q, anchors) {
-  const crown = crownGeometry(q, anchors);
-  const base = new THREE.Vector3(0.03, anchors.headTop - 0.045, anchors.headZ);
-  crown.translate(-base.x, -base.y, -base.z);
-  crown.scale(1.25, 1.35, 1.25);
-  const globe = new THREE.SphereGeometry(0.085, q.lens, q.lens - 4);
-  globe.translate(0, 0.38, 0);
-  const equator = new THREE.TorusGeometry(0.11, 0.012, q.tubeRad, q.hat);
-  equator.rotateX(Math.PI / 2 - 0.35);
-  equator.translate(0, 0.38, 0);
-  const merged = mergeGeometries([crown, paint(globe, '#2f9dff'), paint(equator, '#fff3b0')]);
-  merged.translate(base.x, base.y, base.z);
-  return merged;
-}
-
-// 烈焰王者皇冠：赤红冠体 + 冠尖窜起的火舌
-function flameCrownGeometry(q, anchors) {
-  const base = new THREE.Vector3(0.03, anchors.headTop - 0.045, anchors.headZ);
-  const crown = paint(crownGeometry(q, anchors), '#e0341c');
-  crown.translate(-base.x, -base.y, -base.z);
-  crown.scale(1.3, 1.25, 1.3);
-  const parts = [crown];
-  for (let i = 0; i < 5; i++) {
-    const a = ((i + 0.5) / 5) * Math.PI * 2;
-    for (const [color, radius, height, y] of [['#ff7a1f', 0.055, 0.22, 0.3], ['#ffd83a', 0.028, 0.13, 0.27]]) {
-      const flame = new THREE.ConeGeometry(radius, height, q.tubeRad + 3);
-      flame.translate(Math.sin(a) * (0.2 + (y < 0.3 ? 0.025 : 0)), y, Math.cos(a) * (0.2 + (y < 0.3 ? 0.025 : 0)));
-      parts.push(paint(flame, color));
-    }
-  }
-  const merged = mergeGeometries(parts.map((g) => (g.index ? g.toNonIndexed() : g)));
-  merged.translate(base.x, base.y, base.z);
-  return merged;
-}
-
-// 战神头盔：青铜盔顶 + 盔沿 + 红缨脊
-function warHelmGeometry(q, anchors) {
-  const r = anchors.headRadius * 0.86;
-  const dome = new THREE.SphereGeometry(r, q.hat, Math.ceil(q.hat / 2), 0, Math.PI * 2, 0, Math.PI * 0.42);
-  const rim = new THREE.TorusGeometry(r * Math.sin(Math.PI * 0.42), 0.028, q.tubeRad + 2, q.hat);
-  rim.rotateX(Math.PI / 2);
-  rim.translate(0, r * Math.cos(Math.PI * 0.42), 0);
-  const parts = [paint(dome, '#c9983f'), paint(rim, '#ffd76a')];
-  for (let i = 0; i < 9; i++) {
-    const a = -0.85 + (i / 8) * 2.0; // 从额前弧向脑后
-    const plume = new THREE.ConeGeometry(0.06, 0.2 - Math.abs(i - 4) * 0.012, q.tubeRad + 3);
-    plume.scale(0.5, 1, 1);
-    plume.translate(0, r + 0.07, 0);
-    plume.rotateX(-a);
-    parts.push(paint(plume, '#d6202f'));
-  }
-  const merged = mergeGeometries(parts.map((g) => (g.index ? g.toNonIndexed() : g)));
-  merged.translate(0, anchors.headTop - r + 0.035, anchors.headZ - 0.02);
-  return merged;
-}
-
-// 白银战翼：背后左右各一排层叠羽刃
-function silverWingsGeometry(q, anchors) {
-  const parts = [];
-  for (const side of [-1, 1]) {
-    for (let i = 0; i < 5; i++) {
-      const length = 0.62 - i * 0.075;
-      const feather = new THREE.ConeGeometry(0.085 - i * 0.007, length, q.tubeRad + 3);
-      feather.scale(1, 1, 0.22);
-      feather.translate(0, length / 2, 0);
-      feather.rotateZ(-side * (0.55 + i * 0.34));
-      feather.rotateY(side * 0.42);
-      feather.translate(side * 0.17, 0.66 - i * 0.012, anchors.rear.back + 0.1 - i * 0.012);
-      parts.push(paint(feather, i % 2 ? '#aebdd6' : '#eef3fc'));
-    }
-    const joint = new THREE.SphereGeometry(0.075, q.lens, q.lens - 4);
-    joint.translate(side * 0.17, 0.66, anchors.rear.back + 0.1);
-    parts.push(paint(joint, '#8fb4ff'));
-  }
-  return mergeGeometries(parts.map((g) => (g.index ? g.toNonIndexed() : g)));
-}
-
 const BUILDERS = {
   flameCrown: flameCrownGeometry,
   warHelm: warHelmGeometry,
@@ -772,12 +654,43 @@ const BUILDERS = {
   swimRing: swimRingGeometry
 };
 
+// 其余配饰整体放大一些：以头顶为支点，帽子类不会陷进头里(带动画的几何本就以支点为原点)
+const SCALES = { cowboyHat: 1.18, leaf: 1.16, horns: 1.3, halo: 1.22, fish: 1.24, chef: 1.12, sprout: 1.35, propeller: 1.12 };
+
+function buildAccessory(key, q, anchors) {
+  const geometry = BUILDERS[key](q, anchors);
+  const k = SCALES[key];
+  if (!k) return geometry;
+  const y = geometry.userData.pivot ? 0 : anchors.headTop - 0.06;
+  const z = geometry.userData.pivot ? 0 : anchors.headZ;
+  return geometry.translate(0, -y, -z).scale(k, k, k).translate(0, y, z);
+}
+
 const accessoryGeometries = (q, anchors) =>
-  Object.fromEntries(Object.keys(ACCESSORIES).map((key) => [key, BUILDERS[key](q, anchors)]));
+  Object.fromEntries(Object.keys(ACCESSORIES).map((key) => [key, buildAccessory(key, q, anchors)]));
 
 export function accessoryMotion(anim, time, phase, rotation) {
   if (anim === 'spin') rotation.set(0, time * 22 + phase, 0);
   else rotation.set(Math.sin(time * 2.3 + phase) * 0.1, 0, Math.sin(time * 3.2 + phase) * 0.24);
+}
+
+// 按顶点色补自发光；glsl 里可用 vColor、vViewPosition、uTime
+function emissiveByColor(material, key, glsl, time, tint = '') {
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = time ?? { value: 0 };
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uTime;')
+      .replace('#include <color_fragment>', `#include <color_fragment>\n ${tint}`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n totalEmissiveRadiance += ${glsl};`);
+  };
+  material.customProgramCacheKey = () => key;
+}
+
+// 黄金圣斗鸭整身(含部件、鸭嘴、眼皮)映暖金环境：纯金属的亮度全靠反射
+function gild(material, environment) {
+  material.envMap = environment;
+  material.envMapIntensity = 1.12;
+  material.needsUpdate = true;
 }
 
 /* ---------------------------------------------------------------- 工厂 */
@@ -787,7 +700,7 @@ export class DuckFactory {
   constructor(models, time, renderer) {
     this.models = models;
     this.time = time;
-    this.assets = { gradient: toonGradient(), porcelain: porcelainTexture(), sky: createSkyEnvironment(renderer) };
+    this.assets = { gradient: toonGradient(), porcelain: porcelainTexture(), sky: createSkyEnvironment(renderer), gold: createGoldEnvironment(renderer), silver: createSilverEnvironment(renderer) };
     this.outlineMaterial = createOutlineMaterial();
     this.accessories = {};
     for (const key of MODEL_KEYS) {
@@ -827,6 +740,7 @@ export class DuckFactory {
     this.lidMaterials = {};
     for (const [key, skin] of Object.entries(SKINS)) {
       this.lidMaterials[key] = new THREE.MeshPhysicalMaterial({ roughness: 0.22, clearcoat: 0.6, ...skin.lid });
+      if (key === 'goldsaint') gild(this.lidMaterials[key], this.assets.gold);
     }
     // 泪滴用 alpha 半透明
     this.tearMaterial = new THREE.MeshPhysicalMaterial({
@@ -835,19 +749,23 @@ export class DuckFactory {
     });
     this.liteLidMaterial = new THREE.MeshStandardMaterial({ roughness: 0.3 });
     const plain = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.35 });
-    const metal = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.2, metalness: 1, emissive: '#3a2600' });
+    const royal = new THREE.MeshStandardMaterial({
+      vertexColors: true, roughness: 0.18, metalness: 0.88, envMap: this.assets.gold, envMapIntensity: 1.0, side: THREE.DoubleSide
+    });
+    // 宝石、金边保留一点本色光；蓝通道为 0 的纯暖色是火焰，整片发亮
+    emissiveByColor(royal, 'acc-royal', 'vColor.rgb * (0.07 + 0.85 * step(vColor.b, 0.002) * step(0.8, vColor.r))', null,
+      'diffuseColor.rgb *= 1.0 - 0.88 * step(vColor.b, 0.002) * step(0.8, vColor.r);');
     const glow = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
     // 耳机：顶点色里的青色部分自发光，当霓虹灯环
     const neon = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3 });
-    neon.onBeforeCompile = (shader) => {
-      shader.fragmentShader = shader.fragmentShader.replace(
-        '#include <emissivemap_fragment>',
-        '#include <emissivemap_fragment>\n totalEmissiveRadiance += vColor.rgb * step(0.5, vColor.b - vColor.r) * 1.1;'
-      );
-    };
-    neon.customProgramCacheKey = () => 'acc-neon';
-    const silver = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.24, metalness: 0.9, emissive: '#1c2740' });
-    const special = { crown: metal, globalCrown: metal, warHelm: metal, flameCrown: glow, silverWings: silver, chain: metal, halo: glow, headphones: neon };
+    emissiveByColor(neon, 'acc-neon', 'vColor.rgb * step(0.5, vColor.b - vColor.r) * 1.1');
+    // 白银战翼：亮银映着蓝天，蓝色描边沿翼展方向流光
+    const silver = new THREE.MeshStandardMaterial({
+      vertexColors: true, roughness: 0.2, metalness: 0.9, envMap: this.assets.silver, envMapIntensity: 1.15, emissive: '#0c111e'
+    });
+    emissiveByColor(silver, 'acc-silver',
+      'vColor.rgb * step(0.4, vColor.b - vColor.r) * (0.75 + 0.7 * pow(0.5 + 0.5 * sin((abs(vViewPosition.x) + vViewPosition.y) * 6.0 - uTime * 4.0), 3.0))', time);
+    const special = { crown: royal, globalCrown: royal, warHelm: royal, flameCrown: royal, silverWings: silver, chain: royal, halo: glow, headphones: neon };
     this.accessoryMaterials = Object.fromEntries(Object.keys(ACCESSORIES).map((key) => [key, special[key] ?? plain]));
     this.bubbleMaterial = createBubbleMaterial();
     this.bubbleGeometry = createBubbles();
@@ -858,7 +776,10 @@ export class DuckFactory {
     const spec = SKINS[skinKey].beakMaterial;
     if (!spec) return this.beakMaterial;
     let material = this.specialBeaks.get(skinKey);
-    if (!material) this.specialBeaks.set(skinKey, (material = createBeakMaterial(spec)));
+    if (!material) {
+      this.specialBeaks.set(skinKey, (material = createBeakMaterial(spec)));
+      if (skinKey === 'goldsaint') gild(material, this.assets.gold);
+    }
     return material;
   }
 
@@ -870,7 +791,10 @@ export class DuckFactory {
     if (!material) {
       const skin = SKINS[skinKey];
       if (skinKey === 'porcelain') material = createStyleMaterial('porcelain', this.assets, styleColor(skin, 'porcelain'), { hero: true, time: this.time });
-      else if (special) material = createSpecialMaterial(skinKey, this.time, this.models[modelKey]);
+      else if (special) {
+        material = createSpecialMaterial(skinKey, this.time, this.models[modelKey]);
+        if (skinKey === 'goldsaint') gild(material, this.assets.gold);
+      }
       else if (STYLE_FINISHES.includes(finish)) material = createStyleMaterial(finish, this.assets, styleColor(skin, finish), { hero: true, time: this.time });
       else material = heroMaterial(skin, finish);
       this.heroBodies.set(cacheKey, material);
@@ -912,7 +836,8 @@ export class DuckFactory {
     return group;
   }
 
-  applyLook(group, modelKey, skinKey, finish, accessoryList) {
+  // bare：图鉴试穿配饰时脱掉皮肤自带的头饰等部件，免得穿模或把配饰挤掉
+  applyLook(group, modelKey, skinKey, finish, accessoryList, bare = false) {
     const { parts, bubbles, outline, accessories } = group.userData;
     const geometries = this.models[modelKey].full;
     for (const [key, mesh] of Object.entries(parts)) {
@@ -933,9 +858,9 @@ export class DuckFactory {
       mesh.geometry = geometry;
       if (geometry.userData.pivot) mesh.position.copy(geometry.userData.pivot);
       // 皮肤自带部件(草帽、恶魔角等)占用的部位，同部位配饰让位
-      mesh.visible = accessoryList.includes(key) && !skin.hides?.includes(ACCESSORIES[key].slot);
+      mesh.visible = accessoryList.includes(key) && (bare || !skin.hides?.includes(ACCESSORIES[key].slot));
     }
-    this.#applySpecial(group, modelKey, skin.special ? skinKey : null);
+    this.#applySpecial(group, modelKey, skin.special && !bare ? skinKey : null);
   }
 
   // 竹蜻蜓旋转、小草芽摆动
@@ -962,6 +887,9 @@ export class DuckFactory {
     let parts = id ? data.specials.get(id) : null;
     if (id && !parts) {
       parts = createSpecialParts(skinKey, this.models[modelKey], this.accessories[modelKey].hero);
+      if (skinKey === 'goldsaint') {
+        parts.root.traverse((node) => node.material?.metalness > 0.5 && gild(node.material, this.assets.gold));
+      }
       data.specials.set(id, parts);
       group.add(parts.root);
     }

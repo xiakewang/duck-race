@@ -56,12 +56,16 @@ const MATERIALS = {
      totalEmissiveRadiance += vec3(0.35, 0.7, 1.0) * band * 0.9 + diffuseColor.rgb * 0.12 + vec3(0.3, 0.55, 1.0) * pow(facing, 2.5) * 0.7;`),
 
   // 錾花金甲
-  goldsaint: (time) => shaderMaterial('goldsaint', { color: '#f2bd3a', roughness: 0.26, metalness: 1, clearcoat: 0.6 }, time,
+  goldsaint: (time) => shaderMaterial('goldsaint', { color: '#ffd84d', roughness: 0.17, metalness: 0.9, clearcoat: 1, clearcoatRoughness: 0.08 }, time,
     `float scale = abs(fract(vObj.y * 5.0 + 0.5 * abs(fract(vObj.x * 4.0 + vObj.z * 4.0) - 0.5)) - 0.5);
-     diffuseColor.rgb *= 0.72 + 0.4 * smoothstep(0.02, 0.2, scale);
-     diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0, 0.92, 0.6), smoothstep(0.6, 0.8, fbm(vObj * 2.6)) * 0.45);`,
-    `float sweep = smoothstep(0.9, 1.0, sin((vObj.y + vObj.x * 0.6) * 4.0 - uTime * 2.2));
-     totalEmissiveRadiance += vec3(1.0, 0.82, 0.35) * sweep * 0.7 + diffuseColor.rgb * 0.16 + vec3(1.0, 0.7, 0.2) * pow(facing, 3.0) * 0.45;`),
+     diffuseColor.rgb *= 0.9 + 0.14 * smoothstep(0.02, 0.2, scale);
+     diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0, 0.78, 0.2), smoothstep(0.6, 0.8, fbm(vObj * 2.6)) * 0.5);`,
+    `float sweep = smoothstep(0.86, 1.0, sin((vObj.y + vObj.x * 0.6) * 4.0 - uTime * 2.2));
+     totalEmissiveRadiance += vec3(1.0, 0.9, 0.55) * sweep * 0.65 + diffuseColor.rgb * 0.05 + vec3(1.0, 0.74, 0.2) * pow(facing, 3.0) * 0.55;
+     vec3 cell = floor(vObj * 11.0);
+     float seed = h31(cell);
+     float glint = step(0.9, seed) * smoothstep(0.34, 0.02, length(fract(vObj * 11.0) - 0.5));
+     totalEmissiveRadiance += vec3(1.0, 0.96, 0.8) * glint * pow(0.5 + 0.5 * sin(uTime * 3.0 + seed * 80.0), 10.0) * 3.0;`),
 
   galaxy: (time) => shaderMaterial('galaxy', { color: '#1c1060', roughness: 0.18, metalness: 0.2, clearcoat: 1 }, time,
     `float neb = fbm(vObj * 3.2 + vec3(0.0, uTime * 0.12, 0.0));
@@ -232,7 +236,7 @@ function emitCodeRain(particles, duck, trail, dt) {
   // 别人的拖尾减半，联机多人同屏不抢粒子名额
   // 跑得越快发得越密，光带才不会被拉稀
   const speed = Math.max(0, duck.vs || 0);
-  duck.trailClock = (duck.trailClock ?? 0) + dt * (trail.rate + speed * 13) * (duck.isPlayer ? 1 : 0.4);
+  duck.trailClock = (duck.trailClock ?? 0) + dt * (trail.rate + speed * 20) * (duck.isPlayer ? 1 : 0.4);
   const put = (back, side, height, options) => particles.emit(
     duck.position.x - sin * back + cos * side, base + height, duck.position.z - cos * back - sin * side, options
   );
@@ -248,7 +252,7 @@ function emitCodeRain(particles, duck, trail, dt) {
     const drift = idle ? RAIN.idleDrift : RAIN.drift;
     const fan = column * RAIN.fan * (idle ? 1 : 0.3);
     // 高速时尾端很快甩到镜头后面，寿命缩短，把粒子名额留给看得见的这一段
-    options.life *= idle ? 1.4 : 0.65;
+    options.life *= idle ? 1.4 : 0.45;
     options.vx = -sin * drift + cos * fan;
     options.vz = -cos * drift - sin * fan;
     // 深绿光带垫底，浅色水面上字符也跳得出来
@@ -257,11 +261,52 @@ function emitCodeRain(particles, duck, trail, dt) {
   }
 }
 
+// 拖尾道具：按路程补粒子、沿这一帧走过的路铺开。大厅里鸭子不动，靠向后飘拉出一条看得见的尾巴
+const WAKE = { idleDrift: 1.7, length: 4.5 };
+function emitWake(particles, duck, trail, dt) {
+  const sin = Math.sin(duck.heading);
+  const cos = Math.cos(duck.heading);
+  const size = duck.size;
+  const speed = Math.max(0, duck.vs || 0);
+  const idle = speed <= 1;
+  const travel = speed * dt;
+  // 别人的拖尾减半，联机多人同屏不抢粒子名额
+  duck.trailClock = (duck.trailClock ?? 0) + dt * trail.rate * (1 + speed / 6) * (duck.isPlayer ? 1 : 0.4);
+  const put = (back, side, height, options) => particles.emit(
+    duck.position.x - sin * back + cos * side, duck.position.y + height, duck.position.z - cos * back - sin * side, options
+  );
+  for (; duck.trailClock >= 1; duck.trailClock--) {
+    const back = ((idle ? 0.9 : 1.2) + Math.random() * 0.35) * size + Math.random() * travel;
+    const side = rand(idle ? 0.34 : 0.7) * size;
+    const options = trail.make();
+    options.size *= size;
+    if (idle) {
+      const drift = WAKE.idleDrift * (0.6 + Math.random() * 0.8);
+      options.vx = (options.vx ?? 0) * 0.5 - sin * drift;
+      options.vz = (options.vz ?? 0) * 0.5 - cos * drift;
+    } else {
+      // 高速时尾迹压低、限制长度：糊不到镜头上，也挡不住自己
+      options.life = Math.min(options.life, WAKE.length / speed + 0.1);
+      options.vy = (options.vy ?? 0) * 0.7;
+    }
+    const { backing } = trail;
+    if (backing && Math.random() < backing.chance) {
+      put(back + 0.15, side * 0.4, backing.size * 0.5 * size, { color: backing.color, size: backing.size * size, life: options.life, alpha: backing.alpha, vx: options.vx, vz: options.vz, shape: SHAPE.orb });
+    }
+    // 大颗粒抬高到水面以上，不被水面切出一条平边
+    put(back, side, Math.max((0.18 + Math.random() * 0.5) * size, options.size * 0.55), options);
+  }
+}
+
 export function emitTrail(particles, duck, key, dt, time) {
   const trail = key && TRAILS[key];
   if (!trail) return;
   if (trail.rain) {
     emitCodeRain(particles, duck, trail, dt);
+    return;
+  }
+  if (trail.wake) {
+    emitWake(particles, duck, trail, dt);
     return;
   }
   const sin = Math.sin(duck.heading);
