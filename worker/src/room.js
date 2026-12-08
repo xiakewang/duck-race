@@ -1,6 +1,6 @@
 // 一个房间 = 一场比赛。玩法由房间名决定(见 sim.roomMode)：大漂流 / 真人匹配自动倒计时，好友房房主发车。服务器权威模拟，零人机。
 import { DurableObject } from 'cloudflare:workers';
-import { ITEMS, RACE, SKILLS, SWAP } from '../../src/config.js';
+import { ITEMS, RACE, SKILLS, SWAP, boxReach } from '../../src/config.js';
 import { RANKED, DRIFT_REWARD, pointsFor, multiplierOf, nextOpening } from '../../src/net/rank.js';
 import { RESCUE, settleRescue } from '../../src/net/rescue.js';
 import { NET, createBody, stepBody, useTurbo, buildBoxes, buildLairs, lairStrikes, grab, finishS, roomMode, rulesOf, rollOnlineItem, wander, halfAt, hittable, canSlip, grow, slipOn, zapped, bumpedBy, useShock, blown, freeze, hooked, hookPull, BAIT_WARN } from '../../src/net/sim.js';
@@ -545,6 +545,24 @@ export class RaceRoom extends DurableObject {
     for (const q of new Set([p, ...this.#soapAudience(p)])) this.#send(q.ws, text);
   }
 
+  // 鸭身一碰到盒子(前后左右都算)就拾取；一排只给一次，p.boxI 记到下一排
+  #pickBox(p) {
+    const d = p.body;
+    const reach = boxReach(d.giant > 0 ? ITEMS.giant.scale : 1);
+    const { boxes } = this;
+    while (p.boxI < boxes.length && boxes[p.boxI].s < d.s - reach) p.boxI++;
+    for (let i = p.boxI; i < boxes.length && boxes[i].s <= d.s + reach; i++) {
+      if (Math.abs(d.l - boxes[i].l) >= reach) continue;
+      const row = boxes[i].s;
+      while (p.boxI < boxes.length && boxes[p.boxI].s <= row) p.boxI++;
+      if (!p.item && !d.finished) {
+        p.item = rollOnlineItem();
+        p.itemAt = this.simTime + 0.4;
+      }
+      return;
+    }
+  }
+
   // from → 当前里程之间扫过的肥皂(高速时一步能跨过好几米)
   #stepOnSoap(p, from) {
     const d = p.body;
@@ -655,13 +673,7 @@ export class RaceRoom extends DurableObject {
         if (asleep && !d.finished) p.idle += dt;
         stepBody(d, p.input, dt, this.distance, asleep);
       }
-      while (p.boxI < this.boxes.length && this.boxes[p.boxI].s <= d.s) {
-        const box = this.boxes[p.boxI++];
-        if (!p.item && !d.finished && Math.abs(d.l - box.l) < 1.7) {
-          p.item = rollOnlineItem();
-          p.itemAt = this.simTime + 0.4;
-        }
-      }
+      this.#pickBox(p);
       if (this.soaps.size) this.#stepOnSoap(p, from);
       // 大漂流：道具到手、冲刺冷却好，立即自动释放
       if (rules.auto && !d.finished) {

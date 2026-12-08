@@ -272,6 +272,10 @@ export const ITEMS = {
   hook: { label: '顺风车抓钩', icon: '🪝', range: 25, pullSelf: 20, pullFoe: 8, time: 0.45 }
 };
 
+// 问号道具箱：外观边长与拾取判定。判定 = 盒子半宽 + 鸭身视觉半宽，再宽容 15%，擦边即得
+export const ITEM_BOX = { size: 1.25 };
+export const boxReach = (duckSize = 1) => (ITEM_BOX.size / 2 + RACE.duckRadius * RACE.visualScale * duckSize) * 1.15;
+
 // 河道突发事件(单局内洗牌轮换，不连刷)与飞跃跳台
 export const RIVER_EVENTS = {
   first: 25, gap: [25, 30], noLastMeters: 150,

@@ -1,7 +1,7 @@
 // 比赛逻辑(纯模拟，不碰渲染)：水流、涌浪、追赶、操控与漂移、机关、水怪与水柱、道具、碰撞打转、CP 羁绊、排名
 import { random, unseedRandom } from './rng.js';
 import * as THREE from 'three';
-import { MONSTER, RACE, COURSE, PLAYER, SKINS, SKILLS, SPIN, ITEMS, DRIFT, HANDLING, COUPLE, RUBBER_BAND, SWAP, RAMP, AI_SKIN_WEIGHTS, AI_FINISH_WEIGHTS, AI_ACCESSORY_CHANCE, ACCESSORIES, MODEL_OPTIONS, CLASSIC, isClassic, BRAWL_COOLDOWN } from './config.js';
+import { MONSTER, RACE, COURSE, PLAYER, SKINS, SKILLS, SPIN, ITEMS, DRIFT, HANDLING, COUPLE, RUBBER_BAND, SWAP, RAMP, AI_SKIN_WEIGHTS, AI_FINISH_WEIGHTS, AI_ACCESSORY_CHANCE, ACCESSORIES, MODEL_OPTIONS, CLASSIC, isClassic, BRAWL_COOLDOWN, boxReach } from './config.js';
 import { JellySpring } from './Spring.js';
 import { getWaveHeight, surgeAt } from './Track.js';
 import { randomNames } from './names.js';
@@ -1154,7 +1154,7 @@ export class Race {
     const boxes = this.boxes;
     for (const duck of this.ducks) {
       if (duck.finishRank || duck.captive || duck.rescue || duck.hop > 0) continue;
-      const reach = 0.45 + RACE.duckRadius * duck.size;
+      const reach = boxReach(duck.size);
       let lo = 0;
       let hi = boxes.length;
       while (lo < hi) {

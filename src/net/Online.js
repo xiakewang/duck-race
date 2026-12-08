@@ -1,6 +1,6 @@
 // 联机会话：WebSocket 收发、本机预测、按快照插值最近的 60 名对手。
 // 挂到 race.net 上之后，Race 的 step / 技能都转到这里；渲染层照旧读 race.ducks。
-import { ITEMS, SKINS, RACE, SWAP, MONSTER } from '../config.js';
+import { ITEMS, SKINS, RACE, SWAP, MONSTER, boxReach } from '../config.js';
 import { BASE_COLORS } from '../catalog.js';
 import { state } from '../profile.js';
 import { makeDuck } from '../Race.js';
@@ -619,9 +619,15 @@ export class Online {
     }
     for (const box of race.boxes) {
       box.respawn = Math.max(0, box.respawn - dt);
-      if (box.respawn <= 0 && race.ducks.some((d) => Math.abs(d.s - box.s) < 1 && Math.abs(d.l - box.l) < 1.6)) {
+      if (box.respawn > 0) continue;
+      // 与服务器同一套判定半径
+      const duck = race.ducks.find((d) => {
+        const reach = boxReach(d.size || 1);
+        return Math.abs(d.s - box.s) < reach && Math.abs(d.l - box.l) < reach;
+      });
+      if (duck) {
         box.respawn = 1.5;
-        race.events.push({ type: 'box', duck: race.ducks.find((d) => Math.abs(d.s - box.s) < 1) ?? race.player, position: box.position });
+        race.events.push({ type: 'box', duck, position: box.position });
       }
     }
   }
