@@ -708,3 +708,28 @@ body.codex-dock #lobby-tl { top: calc(var(--top) + 42px); }
 @media (orientation: portrait) {
   #modal.docked .modal-dialog { top: 50%; left: var(--left); width: auto; }
 }
+
+/* ---------------- 爱发电官方认证声明 ---------------- */
+#lobby-credit {
+  position: absolute; left: var(--left); bottom: var(--bottom); z-index: 14;
+  display: inline-flex; align-items: center; flex-wrap: wrap; gap: 2px;
+  max-width: calc(50vw - 125px); padding: 5px 10px; border-radius: 12px;
+  font-size: 11px; font-weight: 700; line-height: 1.35; color: var(--ink);
+  background: rgba(255, 255, 255, 0.74); border: 1.5px solid rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 4px 14px rgba(15, 52, 92, 0.14);
+  pointer-events: auto; transition: opacity 0.2s ease;
+}
+#lobby-credit a, .help.about-auth a {
+  color: #1d5fd1; font-weight: 800; text-decoration: underline; text-underline-offset: 2px;
+  word-break: break-all; pointer-events: auto;
+}
+#lobby-credit a:hover, .help.about-auth a:hover { color: #0b44ad; }
+.help.about-auth { background: #eef6ff; border: 1.5px solid #cfe3fa; }
+body.drawer-open #lobby-credit, body.codex-dock #lobby-credit { opacity: 0; pointer-events: none; }
+@media (max-width: 720px), (max-height: 440px) {
+  #lobby-credit { font-size: 10px; padding: 3px 7px; max-width: 175px; }
+}
+@media (max-width: 650px), (orientation: portrait) and (max-width: 900px) {
+  #lobby-credit { display: none; }
+}

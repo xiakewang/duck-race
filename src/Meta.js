@@ -507,7 +507,11 @@ export class Meta {
       item('冲出护栏怎么办', '漂移太猛或被撞飞会翻出护栏，有 2.5 秒抢救时间：电脑按住反方向的 A/D 或 ←/→；手机向反方向大幅倾斜，或长按屏幕上的箭头。拉不回来就落水、回到赛道中间并减速。'),
       item('好友私密房', '创建房间生成 6 位房间码，自定义人数与距离，房主发车。', PRIVATE_NOTE),
       item('纯自然观赛', '零操作纯物理随机赛跑，支持自定义人数(2~500 只)、距离与批量导入名单，适合群抽奖。'),
-      item('换装 / DIY 工坊', '换配色、整套皮肤、配饰与拖尾，或自己捏一只专属鸭。')
+      item('换装 / DIY 工坊', '换配色、整套皮肤、配饰与拖尾，或自己捏一只专属鸭。'),
+      h('div.help.about-auth', {},
+        h('b', {}, '关于与官方认证'),
+        h('p', {}, '官方爱发电主页：', h('a', { href: 'https://ifdian.net/a/duckdrift', target: '_blank', rel: 'noopener noreferrer', 'data-no-i18n': '' }, 'https://ifdian.net/a/duckdrift'))
+      )
     ]];
   }
 
