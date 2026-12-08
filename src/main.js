@@ -1138,18 +1138,10 @@ async function boot() {
       case 'stuntFail':
         if (event.duck === player) ui.toast('💦 歪了！冲出边缘落水');
         break;
-      case 'rescueStart':
-        if (event.duck === player) {
-          rig.shake(0.7);
-          raceHit = true;
-        }
-        break;
-      case 'rescued':
-        effects.burst(event.duck);
-        if (event.duck === player) ui.toast('🦆 极限救回！');
-        break;
       case 'fell':
+        // 护栏外落水一朵大水花，复位处再溅一朵
         effects.splash(event.position, 60, 1.5);
+        effects.splash(event.back, 24, 1);
         if (event.duck === player) {
           raceHit = true;
           rig.shake(0.6);
@@ -1340,7 +1332,6 @@ async function boot() {
     const p = race.view;
     const racing = mode === 'race';
     updateTags();
-    ui.rescue(racing && !auto() ? race.player.rescue : null);
     ui.slime(racing ? Math.min(1, p.slimeK * 1.4) : 0);
     ui.speed(racing ? Math.max((p.boostMul - 1.18) / 0.45, p.kick * 1.25, race.river.floodK * 0.7) : 0);
     if (!racing || !p.drift) {

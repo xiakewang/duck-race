@@ -218,9 +218,7 @@ export class CameraRig {
       this.followS = snap ? player.s : damp(this.followS, player.s, 9, dt);
       // 横向单独做柔和阻尼：鸭群里被轻微挤一下，镜头不会跟着抖
       this.lat = snap || this.lat === undefined ? player.l : damp(this.lat, player.l, 4.5, dt);
-      // 悬在栏外抢救时镜头多跟过去一些，鸭子不会躲到屏幕边的面板后面
-      this.hang = snap ? 0 : damp(this.hang ?? 0, player.rescue ? 1 : 0, 6, dt);
-      const lateral = this.lat * (0.72 + 0.4 * this.hang);
+      const lateral = this.lat * 0.72;
       let height = ((this.portrait ? 8.4 : 6.0) + (player.size - 1) * 1.4) * (1 + 0.15 * this.giantZoom) * lerp(1, 0.62, this.closeup) + this.aerial * 9;
       // 靠近龙门架时压低机位，从招牌下方穿过
       const cameraS = this.followS - back;

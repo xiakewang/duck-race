@@ -2,7 +2,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { ITEMS, RACE, SKILLS, SWAP, boxReach } from '../../src/config.js';
 import { RANKED, DRIFT_REWARD, pointsFor, multiplierOf, nextOpening } from '../../src/net/rank.js';
-import { RESCUE, settleRescue } from '../../src/net/rescue.js';
+import { OUT, fallBack } from '../../src/net/boundary.js';
 import { NET, createBody, stepBody, useTurbo, buildBoxes, buildLairs, lairStrikes, grab, finishS, roomMode, rulesOf, rollOnlineItem, wander, halfAt, hittable, canSlip, grow, slipOn, zapped, bumpedBy, useShock, blown, freeze, hooked, hookPull, BAIT_WARN } from '../../src/net/sim.js';
 import { writeNear, writeFar, encodeSnap, flagsOf, sanitizeLook, cleanName, SKIN_KEYS, NEAR_SIZE, FAR_SIZE, FAR } from '../../src/net/protocol.js';
 
@@ -258,33 +258,22 @@ export class RaceRoom extends DurableObject {
     } else if (m.t === 'shock') {
       this.#act(p);
       if (this.#running() && useShock(p.body, this.rules.shockCooldown)) this.#shock(p);
-    } else if (m.t === 'hang') {
+    } else if (m.t === 'fell') {
       this.#act(p);
-      if (this.#running()) this.#hang(p);
-    } else if (m.t === 'rescue') {
-      this.#act(p);
-      if (this.#running()) this.#rescue(p, Boolean(m.ok));
+      if (this.#running()) this.#fell(p);
     }
   }
 
-  // 冲出护栏与否由客户端本机物理判定；服务器只核对「确实贴着栏或刚被撞」，然后同样减速悬挂
-  #hang(p) {
+  // 冲出护栏与否由客户端本机物理判定；服务器只核对「确实贴着栏或刚被撞」，然后同样落水复位
+  #fell(p) {
     const d = p.body;
     const half = halfAt(d.s, this.distance) - RACE.duckRadius;
-    if (d.finished || d.hang > 0 || d.hangCool > 0 || d.giant > 0 || d.shield > 0) return;
+    if (d.finished || d.outCool > 0 || d.giant > 0 || d.shield > 0) return;
     if (Math.abs(d.l) < half - 4 && d.spin <= 0 && d.bumped <= 0) return;
-    p.hangSide = Math.sign(d.l) || 1;
-    d.l = p.hangSide * half;
-    d.hang = RESCUE.time + 1; // 留出网络延迟余量，正常由客户端的结果消息结束
-    d.hangCool = RESCUE.time + RESCUE.cool;
-    d.spin = 0;
-  }
-
-  #rescue(p, saved) {
-    const d = p.body;
-    if (d.hang <= 0) return;
-    d.hang = 0;
-    settleRescue(d, p.hangSide, saved, halfAt(d.s, this.distance) - RACE.duckRadius);
+    d.outCool = OUT.cool;
+    d.drift = d.driftT = d.boost = d.turbo = d.nitro = d.spin = d.slow = 0;
+    d.boostMul = 1;
+    fallBack(d, Math.sign(d.l) || 1, half);
   }
 
   #act(p) {
@@ -342,7 +331,7 @@ export class RaceRoom extends DurableObject {
       fx({ t: 'fx', k: 'shockwave', pid: p.pid });
     } else if (key === 'ink') {
       // 墨汁：打前方最近的 3 只；自己领跑则打身后
-      const ok = (q) => q && q !== p && !q.body.finished && !(q.body.hang > 0) && q.body.shield <= 0 && Math.abs(q.body.s - p.body.s) < 80;
+      const ok = (q) => q && q !== p && !q.body.finished && q.body.shield <= 0 && Math.abs(q.body.s - p.body.s) < 80;
       let targets = this.order.slice(Math.max(0, p.i - 8), p.i).reverse().filter(ok).slice(0, 3);
       if (!targets.length) targets = this.order.slice(p.i + 1, p.i + 8).filter(ok).slice(0, 3);
       for (const q of targets) {
@@ -409,7 +398,7 @@ export class RaceRoom extends DurableObject {
   // 与单机同样的选目标规则，名次用服务器当前排序
   #aim(p, key) {
     const me = p.body;
-    const ok = (q) => q !== p && !q.body.finished && !(q.body.hang > 0) && q.body.shield <= 0;
+    const ok = (q) => q !== p && !q.body.finished && q.body.shield <= 0;
     const dist = (q) => Math.hypot(q.body.s - me.s, q.body.l - me.l);
     const closest = (list) => list.sort((a, b) => dist(a) - dist(b))[0] ?? null;
     if (key === 'bait') {
@@ -520,7 +509,7 @@ export class RaceRoom extends DurableObject {
       if ((swap.t -= dt) > 0) continue;
       this.swaps.splice(i, 1);
       const { a, b } = swap;
-      if (a.body.finished || b.body.finished || a.body.hang > 0 || b.body.hang > 0) continue;
+      if (a.body.finished || b.body.finished) continue;
       for (const key of ['s', 'l', 'vs', 'vl']) [a.body[key], b.body[key]] = [b.body[key], a.body[key]];
       [a.boxI, b.boxI] = [b.boxI, a.boxI]; // 道具箱进度跟着位置走
       this.#sync(a, true);
@@ -710,7 +699,7 @@ export class RaceRoom extends DurableObject {
       const a = order[i].body;
       for (let k = i + 1; k < Math.min(order.length, i + 6); k++) {
         const b = order[k].body;
-        if (a.finished || b.finished || a.hang > 0 || b.hang > 0 || Math.abs(a.s - b.s) > 1.3 || Math.abs(a.l - b.l) > 1.3) continue;
+        if (a.finished || b.finished || Math.abs(a.s - b.s) > 1.3 || Math.abs(a.l - b.l) > 1.3) continue;
         const side = Math.sign(a.l - b.l) || 1;
         if (a.shield <= 0) a.vl += side * 1.6;
         if (b.shield <= 0) b.vl -= side * 1.6;

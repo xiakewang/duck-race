@@ -1,7 +1,6 @@
 // 联机赛的确定性规则(纯函数，Worker 做权威模拟，客户端用同一份做本机预测)。
 // 一维赛道进度 s + 横向 l；无鸭间碰撞(万人同场没法两两算)。
 import { DRIFT, HANDLING, RACE, SKILLS, ITEMS, MONSTER, SPIN, BRAWL_COOLDOWN } from '../config.js';
-import { RESCUE } from './rescue.js';
 
 export const NET = {
   startS: 80,
@@ -63,23 +62,14 @@ export function halfAt(s, distance) {
 
 export const createBody = (s = NET.startS, l = 0) => ({
   s, l, vs: 0, vl: 0, boost: 0, boostDur: 1, boostPower: 1, boostMul: 1, turbo: 0, turboCd: 0, nitro: 0, slow: 0, spin: 0, immune: 0, shield: 0, giant: 0, slip: 0, bumped: 0, frozen: 0, shockCd: 0, guard: 0,
-  drift: 0, driftT: 0, finished: false, hang: 0, hangCool: 0, impact: 0, impactDrift: false
+  drift: 0, driftT: 0, finished: false, outCool: 0, impact: 0, impactDrift: false
 });
 
 // input: { steer: -1..1, drift: bool }；asleep 时一律视为零输入。返回本步触发的漂移喷射段位(0 表示没有)
 export function stepBody(d, input, dt, distance, asleep = false) {
-  for (const key of ['boost', 'turbo', 'turboCd', 'nitro', 'slow', 'spin', 'immune', 'shield', 'giant', 'slip', 'bumped', 'frozen', 'shockCd', 'guard', 'hang', 'hangCool']) d[key] = Math.max(0, d[key] - dt);
+  for (const key of ['boost', 'turbo', 'turboCd', 'nitro', 'slow', 'spin', 'immune', 'shield', 'giant', 'slip', 'bumped', 'frozen', 'shockCd', 'guard', 'outCool']) d[key] = Math.max(0, d[key] - dt);
   const half = halfAt(d.s, distance) - RACE.duckRadius;
   d.impact = 0; // 本步撞护栏的横向速度(客户端据此判定是否冲出去)
-  // 悬在护栏外等救：贴着栏边慢速前进，不接受任何操控
-  if (d.hang > 0 && !d.finished) {
-    d.drift = d.driftT = d.vl = d.boost = d.turbo = d.nitro = 0;
-    d.boostMul = 1;
-    d.vs = damp(d.vs, NET.pace * RESCUE.slow, 3, dt);
-    d.s += d.vs * dt;
-    d.l = clamp(d.l, -half, half);
-    return 0;
-  }
   // 冰壶：失去操控，只顺着当前速度惯性滑行
   if (d.frozen > 0 && !d.finished) {
     d.drift = d.driftT = 0;
@@ -156,7 +146,7 @@ export function useTurbo(d, cooldown = SKILLS.turbo.cooldown) {
 /* ---------------------------------------------------------------- 道具效果(服务器判定后，客户端对自己套用同一份) */
 
 // 护盾和巨无霸状态下不吃道具
-export const hittable = (d) => !d.finished && d.shield <= 0 && d.giant <= 0 && !(d.hang > 0);
+export const hittable = (d) => !d.finished && d.shield <= 0 && d.giant <= 0;
 export const canSlip = (d) => hittable(d) && d.nitro <= 0 && d.slip <= 0;
 
 export function grow(d) {
@@ -251,7 +241,7 @@ export function lairState(lair, t) {
 export const lairStrikes = (lair, t0, t1) => Math.floor((t1 + lair.phase - LAIR.warn) / LAIR.period) > Math.floor((t0 + lair.phase - LAIR.warn) / LAIR.period);
 
 export function grab(d, lair) {
-  if (d.finished || d.hang > 0 || d.immune > 0 || d.shield > 0 || d.giant > 0 || Math.hypot(d.s - lair.s, d.l - lair.l) > MONSTER.radiusS) return false;
+  if (d.finished || d.immune > 0 || d.shield > 0 || d.giant > 0 || Math.hypot(d.s - lair.s, d.l - lair.l) > MONSTER.radiusS) return false;
   d.s = Math.max(NET.startS, d.s - 18);
   d.vs = 0;
   d.boost = d.turbo = d.nitro = d.drift = d.driftT = 0;
